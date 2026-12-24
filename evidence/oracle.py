@@ -80,21 +80,29 @@ def is_operand_end(t):
     return bool(WORD.fullmatch(t)) and t not in KEYWORDS
 
 
+BLOCKS = {b"if", b"else", b"while", b"for", b"match", b"catch"}
 KEYWORDS = {b"if", b"while", b"match", b"return", b"break", b"in", b"else", b"fail", b"assert", b"move", b"mut", b"let", b"is"}
 
 
 def count(tokens):
     """Decisions by kind, from bracket structure alone."""
     n = collections.Counter()
+    for kind, weight, _ in walk([t for t, _ in tokens]):
+        n[kind] += weight
+    return n
+
+
+def walk(texts):
+    """Yield (kind, weight, blocks open around it) for each token that bears on control flow."""
     stack = []  # (closer, owner): what opened each bracket still open
     pending = []  # (depth, word): block heads whose `{` has not come yet
     closed = b""  # owner of the bracket that closed last
-    texts = [t for t, _ in tokens]
     template = [0]  # quotes open here; a splice runs outside the template around it
     for i, t in enumerate(texts):
         prev = texts[i - 1] if i else b""
         after = texts[i + 1] if i + 1 < len(texts) else b""
         live = template[-1] == 0
+        nesting = sum(owner in BLOCKS for _, owner in stack)
         if t in OPEN:
             owner = b""
             if t == b"{" and pending and pending[-1][0] == len(stack):
@@ -110,7 +118,7 @@ def count(tokens):
             stack.append((OPEN[t], owner))
         elif t in (b")", b"]", b"}"):
             want, closed = stack.pop()
-            assert want == t, (want, t, tokens[i][1])
+            assert want == t, (want, t, i)
             if closed in (b"splice", b"quote"):
                 template.pop()
         elif prev == b"." and WORD.fullmatch(t):
@@ -123,29 +131,25 @@ def count(tokens):
             comprehension = t in (b"if", b"for") and stack and stack[-1][0] == b"]" and is_operand_end(prev)
             if t == b"else":
                 chained = prev == b"}" and closed in (b"if", b"for")
-                if not chained:
-                    n["else"] += live
+                yield ("block", 0, nesting) if chained else ("else", live, nesting)
                 if after == b"if":
                     continue
             elif t in (b"if", b"while", b"for"):
-                n[t.decode()] += live
+                yield "elif" if prev == b"else" else t.decode(), live, nesting
             elif t == b"catch" and closed != b"try" and prev != b"?":
-                n["?"] += live  # `f() catch { .. }` fails without a `?`
-            if t == b"catch":
-                n["=>"] -= live
-            if t == b"match":
-                n["=>"] -= live
+                yield "?", live, nesting  # `f() catch { .. }` fails without a `?`
+            if t in (b"match", b"catch"):
+                yield t.decode(), -live, nesting  # its first arm is free
             if not guard and not comprehension:
                 pending.append((len(stack), t))
         elif t == b"=>" and stack and stack[-1][1] in (b"match", b"catch"):
-            n["=>"] += live
+            yield "=>", live, nesting
         elif t in (b"&&", b"??"):
-            n[t.decode()] += live
+            yield t.decode(), live, nesting
         elif t == b"||" and is_operand_end(prev):
-            n["||"] += live
+            yield "||", live, nesting
         elif t == b"?" and is_operand_end(prev):
-            n["?"] += live
-    return n
+            yield "?", live, nesting
 
 
 def is_head_brace(texts, i, word):
