@@ -170,13 +170,27 @@ def dumped(path):
             yield file, name, kinds, text
 
 
+def slugs(owner):
+    """What the checker may call the `impl` clot calls `a.b.Trait_for_Type<T>`: the namespace ends at
+    some dot, and the type arguments are spelled or left out."""
+    trait, target = owner.split("_for_")
+    for text in (target, re.sub(r"<.*>", "", target)):
+        words = trait.split(".")
+        for home in range(len(words)):
+            parts = [["_".join(w for w in p.split(".") if w != "std") for p in re.findall(r"[\w.]+", side)] for side in (".".join(words[home:]), text)]
+            yield ".".join([*words[:home], "_for_".join("_".join(p) for p in parts)])
+
+
 def main():
     alone = {(file, name) for file, name, _, _ in dumped(sys.argv[2])}
     functions = collections.defaultdict(list)
     for f in json.load(open(sys.argv[1]))["functions"]:
-        name = re.sub(r'\."(.*)"$', r".\1", f["name"])
-        # The checker answers for a whole `impl` or `layer` at once.
-        functions[f["file"], name if (f["file"], name) in alone else name.rsplit(".", 1)[0]].append(f)
+        name = f["name"]
+        if (f["file"], name) not in alone:  # the checker answers for a whole `impl` or `layer` at once
+            name = name.rsplit(".", 1)[0]
+            if "_for_" in name:
+                name = next((n for n in slugs(name) if (f["file"], n) in alone), name)
+        functions[f["file"], name].append(f)
     skipped = collections.Counter()
     results = collections.defaultdict(list)
     for file, name, nodes, text in dumped(sys.argv[2]):

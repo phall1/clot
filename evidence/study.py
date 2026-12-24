@@ -36,7 +36,8 @@ def score(clot, root):
 
 def is_code(f):
     path = f["file"]
-    return '"' not in f["name"] and not path.endswith("tests.blood") and "/tests/" not in path and "/vendor/" not in path
+    test = " " in f["name"] and "_for_" not in f["name"]
+    return not test and not path.endswith("tests.blood") and "/tests/" not in path and "/vendor/" not in path
 
 
 def metrics(job):
@@ -164,6 +165,13 @@ def main():
             lo, hi = np.percentile((a - b)[1:], [2.5, 97.5])
             cells += [f"{a[0]:.3f}", f"{lo:+.3f} to {hi:+.3f}"]
         print(f"{name:17} {cells[0]:>7} {cells[1]:>18} {cells[2]:>10} {cells[3]:>18} {top:>9.1%}")
+
+    print(f"\n{'complexity':12} {'functions':>9} {'fixed':>7} {'as size predicts':>17}")
+    by_size = np.argsort(np.argsort(table["tokens"], kind="stable")) * 100 // len(y)
+    predicted = (np.bincount(by_size, y, 100) / np.bincount(by_size, minlength=100))[by_size]
+    for lo, hi in ((1, 5), (6, 10), (11, 15), (16, 20), (21, 30), (31, 50), (51, 100), (101, 9999)):
+        band = (table["clot"] >= lo) & (table["clot"] <= hi)
+        print(f"{f'{lo}-{hi}' if hi < 9999 else f'{lo}+':12} {band.sum():>9} {y[band].mean():>7.1%} {predicted[band].mean():>17.1%}")
 
 
 if __name__ == "__main__":
