@@ -1,0 +1,174 @@
+/// What clot prints: a ranking, one function explained token by token, or JSON.
+namespace clot
+
+@derive(Copy)
+pub struct Ranked { pub file: u64, pub function: u64, pub complexity: u64 }
+
+/// Every scored function, highest first, then in path and source order.
+pub fn rank(files: [File]) -> Vec<Ranked> {
+    let out = [
+        Ranked { file: i, function: j, complexity: files[i].functions[j].complexity() }
+        for (i, j) in all_functions(files)
+    ]
+    out.sort_by { a, b => b.complexity.cmp(a.complexity).then(a.file.cmp(b.file)).then(a.function.cmp(b.function)) }
+    out
+}
+
+priv fn all_functions(files: [File]) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..files.len() { for j in 0..files[i].functions.len() { out.push((i, j)) } }
+    out
+}
+
+priv const CHOICES: [Choice; 13] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Catch, .Caught, .Guard, .Filter]
+
+priv fn Choice.count_text(c: Choice, n: u64) -> str {
+    let noun = match c {
+        .Arm => "match arm"
+        .Catch => "catch arm"
+        .Caught => "caught call"
+        .Guard => "guard"
+        .Filter => "filter"
+        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate => return "$n `${c.word() ?? ""}`"
+    }
+    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
+}
+
+/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
+pub fn breakdown(decisions: [Decision]) -> str {
+    let tally: Vec<(u64, Choice)> = []
+    for c in CHOICES {
+        let n: u64 = 0
+        for d in decisions { if d.choice == c { n += 1 } }
+        if n > 0 { tally.push((n, c)) }
+    }
+    tally.sort_by { a, b => b.0.cmp(a.0) }
+    std.text.join([c.count_text(n) for (n, c) in tally], ", ")
+}
+
+/// The exact bytes of the token that adds `d`.
+pub fn mark(source: str, d: Decision) -> blood.TextSpan {
+    let word = d.choice.word() ?? return d.within
+    let tokens = try { blood.parse_lex(source[d.within.lo.to_u64()..d.within.hi.to_u64()])? } catch { blood.Rejected { .. } => return d.within }
+    for t in tokens {
+        if t.text == word { return blood.TextSpan { lo: d.within.lo + t.span.lo, hi: d.within.lo + t.span.hi } }
+    }
+    d.within
+}
+
+/// Where each line of a source starts.
+priv struct Lines { priv starts: Vec<u64> }
+
+priv fn Lines.of(source: str) -> Lines {
+    let bytes: [u8] = source
+    let starts: Vec<u64> = [0]
+    let at = bytes.find_byte(0, bytes.len(), '\n')
+    while at < bytes.len() {
+        starts.push(at + 1)
+        at = bytes.find_byte(at + 1, bytes.len(), '\n')
+    }
+    Lines { starts }
+}
+
+/// The 1-based line and byte column of `at`.
+priv fn Lines.place(lines: Lines, at: u32) -> (u64, u64) {
+    let line = lines.starts.view_of().partition_point { start => start <= at.to_u64() }
+    (line, at.to_u64() - lines.starts[line - 1] + 1)
+}
+
+/// The bytes of 1-based `line`, without its line break.
+priv fn Lines.span(lines: Lines, source: str, line: u64) -> (u64, u64) {
+    let end = if line < lines.starts.len() { lines.starts[line] - 1 } else { source.len() }
+    (lines.starts[line - 1], end)
+}
+
+pub fn render_ranking(files: [File], ranked: [Ranked], total: u64) -> str {
+    let out = ""
+    for r in ranked {
+        let file = files[r.file]
+        let f = file.functions[r.function]
+        let (line, _) = Lines.of(file.source).place(f.span.lo)
+        out.push("${pad(r.complexity)}  ${f.name}\n       ${file.path}:$line  ${breakdown(f.decisions)}\n")
+    }
+    out.push("${ranked.len()} of $total functions\n")
+    out
+}
+
+priv fn pad(n: u64) -> str {
+    let text = "$n"
+    while text.len() < 5 { text = " $text" }
+    text
+}
+
+/// The function's score, then each line that adds to it with the tokens that do underlined.
+pub fn render_explained(file: File, f: Function) -> str {
+    let lines = Lines.of(file.source)
+    let (head, column) = lines.place(f.span.lo)
+    let out = "${f.name} scores ${f.complexity()}: 1"
+    if f.decisions.len() > 0 { out.push(", plus ${breakdown(f.decisions)}") }
+    out.push("\n --> ${file.path}:$head:$column\n      |\n")
+    let marks = [mark(file.source, d) for d in f.decisions]
+    marks.sort_by { a, b => a.lo.cmp(b.lo) }
+    let next: u64 = 0
+    while next < marks.len() {
+        let (line, _) = lines.place(marks[next].lo)
+        let (lo, hi) = lines.span(file.source, line)
+        let start = next
+        while next < marks.len() && marks[next].lo.to_u64() < hi { next += 1 }
+        out.push("${pad(line)} | ${file.source[lo..hi]}\n      | ${underline(file.source, lo, hi, marks[start..next])} +${next - start}\n")
+    }
+    out
+}
+
+/// Carets under each mark, cut at the end of the line; other bytes become the space they take.
+priv fn underline(source: str, lo: u64, hi: u64, marks: [blood.TextSpan]) -> str {
+    let out = ""
+    let at = lo
+    for m in marks {
+        while at < m.lo.to_u64() {
+            if source.byte(at) == '\t' { out.push("\t") } else if std.text.is_char_boundary(source, at) { out.push(" ") }
+            at += 1
+        }
+        while at < m.hi.to_u64() && at < hi {
+            if std.text.is_char_boundary(source, at) { out.push("^") }
+            at += 1
+        }
+    }
+    out
+}
+
+@derive(std.Json)
+priv struct JsonDecision { priv choice: str, priv lo: u32, priv hi: u32, priv line: u64, priv column: u64 }
+@derive(std.Json)
+priv struct JsonFunction { priv file: str, priv name: str, priv line: u64, priv complexity: u64, priv body: Vec<u32>, priv decisions: Vec<JsonDecision> }
+@derive(std.Json)
+priv struct JsonProblem { priv file: str, priv message: str }
+
+/// Every function above `max` with each of its decisions, in path and source order, one per line.
+pub fn render_json(files: [File], max: u64) -> str needs { std.tasks.Tasks } {
+    let functions = std.tasks.par_map_dynamic(files, 4) { file => json_functions(file, max) }
+    let problems: Vec<JsonProblem> = []
+    for f in files { if f.problem is .Some(message) { problems.push(JsonProblem { file: f.path.clone(), message: message.clone() }) } }
+    let rows = std.text.join([row.clone() for row in functions if !row.is_empty()], ",\n")
+    "{\"version\":1,\"functions\":[\n$rows\n],\"problems\":${std.json.encode(problems)}}\n"
+}
+
+priv fn json_functions(file: File, max: u64) -> str {
+    let lines = Lines.of(file.source)
+    let rows: Vec<str> = []
+    for f in file.functions {
+        if f.complexity() <= max { continue }
+        let (line, _) = lines.place(f.span.lo)
+        rows.push(std.json.encode(JsonFunction {
+            file: file.path.clone(), name: f.name.clone(), line, complexity: f.complexity(), body: [f.body.lo, f.body.hi],
+            decisions: [json_decision(file.source, lines, d) for d in f.decisions],
+        }))
+    }
+    std.text.join(rows, ",\n")
+}
+
+priv fn json_decision(source: str, lines: Lines, d: Decision) -> JsonDecision {
+    let at = mark(source, d)
+    let (line, column) = lines.place(at.lo)
+    JsonDecision { choice: "${d.choice}", lo: at.lo, hi: at.hi, line, column }
+}

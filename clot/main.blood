@@ -1,0 +1,79 @@
+/// `clot`: cyclomatic complexity for Blood, explained down to the token.
+namespace clot
+
+pub const VERSION: str = "clot 0.1.0"
+
+/// Cyclomatic complexity for Blood. Name files or directories to rank what they hold, or a
+/// function to see what its score is made of.
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(value_name: "N", help: "list every function above N, and exit 1 if there is one") priv max: Option<u64>
+    @cli.Command(help: "print every function as JSON, or those above --max") priv json: bool
+    @cli.Command(positional: true, value_name: "PATH|FUNCTION", help: "what to score (default: .)") priv targets: Vec<str>
+}
+
+/// How many functions a ranking shows when `--max` does not say.
+const SHOWN: u64 = 20
+
+priv struct Targets { priv paths: Vec<str> = [], priv names: Vec<str> = [] }
+
+/// A target that exists on disk is a path; anything else names a function under `.`.
+priv fn Targets.of(targets: [str]) -> Targets needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Targets {}
+    for t in targets { if std.sys.Fs.exists(t)? { out.paths.push(t.clone()) } else { out.names.push(t.clone()) } }
+    if out.paths.is_empty() { out.paths.push(".") }
+    out
+}
+
+pub fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for p in paths { for f in blood_files(p)? { found.push(f.clone()) } }
+    std.tasks.par_map_dynamic(found, 4) { path => scan_file(path) }
+}
+
+/// Whether `query` names `f`: its full name, or its last dotted parts.
+priv fn Function.is_named(f: Function, query: str) -> bool { f.name == query || f.name.ends_with(".$query") }
+
+priv struct Output { priv text: str, priv code: u8 }
+
+priv fn explain(files: [File], names: [str]) -> Output {
+    let out = Output { text: "", code: 0 }
+    for name in names {
+        let found = false
+        for file in files {
+            for f in file.functions { if f.is_named(name) { found = true; out.text.push(render_explained(file, f)) } }
+        }
+        if !found { out.text.push("no path or function is named `$name`\n"); out.code = 2 }
+    }
+    out
+}
+
+priv fn list(files: [File], opts: Cli) -> Output needs { std.tasks.Tasks } {
+    let ranked = rank(files)
+    let total = ranked.len()
+    let max = opts.max ?? 0
+    let over = ranked.view_of().partition_point { r => r.complexity > max }
+    ranked.truncate(if opts.max is .Some(_) { over } else { SHOWN })
+    let text = if opts.json { render_json(files, max) } else { render_ranking(files, ranked, total) }
+    Output { text, code: if opts.max is .Some(_) && over > 0 { 1 } else { 0 } }
+}
+
+priv fn run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let targets = Targets.of(opts.targets)?
+    let files = scan(targets.paths)?
+    let out = if targets.names.is_empty() { list(files, opts) } else { explain(files, targets.names) }
+    std.sys.Stdio.write_out(out.text)?
+    for f in files {
+        if f.problem is .Some(message) { std.sys.Stdio.eprintln("clot: ${f.path}: $message"); out.code = 2 }
+    }
+    out.code
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { run(cli.parse_versioned<Cli>("clot", VERSION, std.os.args())?)? } catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("clot: $path: $kind"); 2 }
+            usage => cli.report(move usage)
+        }
+    }
+}

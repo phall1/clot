@@ -1,0 +1,6 @@
+Package {
+    name: "clot"
+    entry: "clot.main"
+    deps: [Dep { name: "blood" }]
+    caps: [.Fs, .Stdio, .Env, .Scheduler, .Clock]
+}

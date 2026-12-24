@@ -1,0 +1,119 @@
+/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
+/// go besides the first at every point that chooses. The checker refuses a call that can fail
+/// without a `?`, `??`, `try` or `catch` at the call, so no choice is hidden and the tree is enough.
+/// `SPEC.md` states each rule and why it matches the checked control-flow graph.
+namespace clot
+
+/// A construct that chooses where control goes next.
+@derive(Eq, Copy, Show)
+pub enum Choice { If, While, For, Filter, Arm, Guard, LetElse, And, Or, Default, Propagate, Caught, Catch }
+
+/// One way control can go besides the first. The token that adds it is the first [[Choice.word]] in
+/// `within`; a choice with no word of its own is the whole region.
+@derive(Copy)
+pub struct Decision { pub choice: Choice, pub within: blood.TextSpan }
+
+pub fn Choice.word(c: Choice) -> Option<str> {
+    match c {
+        .If | .Guard | .Filter => .Some("if")
+        .While => .Some("while")
+        .For => .Some("for")
+        .LetElse => .Some("else")
+        .And => .Some("&&")
+        .Or => .Some("||")
+        .Default => .Some("??")
+        .Propagate => .Some("?")
+        .Arm | .Caught | .Catch => .None
+    }
+}
+
+/// Every decision under `body`, inner before outer. The parser pushes a node after its children and
+/// never abandons one, so a body is the run of the arena that ends at its root.
+pub fn decisions(tree: blood.Surface, body: blood.SurfaceExprId) -> Vec<Decision> {
+    let last = body.index()
+    let first = last
+    while first > 0 && tree.exprs[first - 1].span.lo >= tree.exprs[last].span.lo { first -= 1 }
+    let quotes = [e.span for e in tree.exprs[first..last + 1] if e.kind is .Quote { .. }]
+    let generators = if quotes.is_empty() { [] } else { generator_spans(tree) }
+    let out: Vec<Decision> = []
+    for e in tree.exprs[first..last + 1] {
+        if enclosing(quotes, e.span) == enclosing(generators, e.span) { push_choices(mut out, tree, e) }
+    }
+    out
+}
+
+/// How many of `spans` hold `at`. A `quote` is code the definition returns, not code it runs; the
+/// generators spliced into it do run. The two alternate as they nest, so code runs exactly when it
+/// sits in as many generators as quotes.
+priv fn enclosing(spans: Vec<blood.TextSpan>, at: blood.TextSpan) -> u64 {
+    let n: u64 = 0
+    for s in spans { if s.lo <= at.lo && at.hi <= s.hi { n += 1 } }
+    n
+}
+
+/// Every generator spliced into a quote, wherever a template takes one.
+priv fn generator_spans(tree: blood.Surface) -> Vec<blood.TextSpan> {
+    let ids: Vec<blood.SurfaceExprId> = []
+    for e in tree.exprs {
+        match e.kind {
+            .Splice { expr } | .SpliceList { expr } | .SpliceField { name: expr, .. } => ids.push(expr)
+            .QuoteMatch { arms, .. } => for a in arms { if a is .Splice { expr } { ids.push(expr) } }
+            _ => ()
+        }
+    }
+    for t in tree.types { if t.kind is .Splice { expr } { ids.push(expr) } }
+    for p in tree.pats {
+        match p.kind {
+            .Splice { expr } => ids.push(expr)
+            .QuoteVariant { owner, variant, .. } => {
+                ids.push(owner)
+                if variant is .Some(expr) { ids.push(expr) }
+            }
+            _ => ()
+        }
+    }
+    [tree.exprs[id.index()].span for id in ids]
+}
+
+priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
+    match e.kind {
+        .If { cond, .. } => out.push(gap(tree, .If, e.span.lo, cond))
+        .While { cond, .. } => out.push(gap(tree, .While, e.span.lo, cond))
+        .For { start, .. } => out.push(gap(tree, .For, e.span.lo, start))
+        .Comprehension { item, source, end, filter, .. } => {
+            out.push(between(tree, .For, item, source))
+            if filter is .Some(cond) { out.push(between(tree, .Filter, end ?? source, cond)) }
+        }
+        .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, 1)
+        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, if pass_on { 0 } else { 1 })
+        .LetPat { value, otherwise: .Some(other), .. } if !(tree.exprs[other.index()].kind is .Assert { .. }) =>
+            out.push(between(tree, .LetElse, value, other))
+        .Binary { op: .And, lhs, rhs } => out.push(between(tree, .And, lhs, rhs))
+        .Binary { op: .Or, lhs, rhs } => out.push(between(tree, .Or, lhs, rhs))
+        .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
+        .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
+        _ => ()
+    }
+}
+
+/// `arms[free..]` each add a way out, and so does every guard, whose failure tries the next arm.
+priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, free: u64) {
+    for arm in arms { if arm.guard is .Some(cond) { out.push(gap(tree, .Guard, tree.pats[arm.pat.index()].span.hi, cond)) } }
+    for i in free..arms.len() { out.push(Decision { choice, within: tree.pats[arms[i].pat.index()].span }) }
+}
+
+/// `f()?` ends at its `?`. A call written `f() catch { .. }` parses to the same node with no `?`
+/// of its own, so the call is the mark.
+priv fn failure(operand: blood.TextSpan, hi: u32) -> Decision {
+    if operand.hi == hi { return Decision { choice: .Caught, within: operand } }
+    Decision { choice: .Propagate, within: blood.TextSpan { lo: operand.hi, hi } }
+}
+
+/// The choice whose word sits between byte `lo` and `next`.
+priv fn gap(tree: blood.Surface, choice: Choice, lo: u32, next: blood.SurfaceExprId) -> Decision {
+    Decision { choice, within: blood.TextSpan { lo, hi: tree.exprs[next.index()].span.lo } }
+}
+
+priv fn between(tree: blood.Surface, choice: Choice, left: blood.SurfaceExprId, right: blood.SurfaceExprId) -> Decision {
+    gap(tree, choice, tree.exprs[left.index()].span.hi, right)
+}

@@ -1,0 +1,87 @@
+/// Reads Blood files and scores every function and test in them.
+namespace clot
+
+pub struct Function { pub name: str, pub span: blood.TextSpan, pub body: blood.TextSpan, pub decisions: Vec<Decision> }
+
+pub fn Function.complexity(f: Function) -> u64 { f.decisions.len() + 1 }
+
+pub struct File { pub path: str, pub source: str = "", pub functions: Vec<Function> = [], pub problem: Option<str> = .None }
+
+/// Every function and test in a parsed file, in source order. A `const`, a contract and a default
+/// value are expressions with no name to report and no path a caller can take, so they are left out.
+pub fn functions(source: str, tree: blood.Surface) -> Vec<Function> {
+    let out: Vec<Function> = []
+    for item in tree.items {
+        push_function(mut out, tree, item, item.ns)
+        let owner = owner_name(source, tree, item)
+        for id in members(item) { push_function(mut out, tree, tree.members[id.index()], owner) }
+    }
+    out
+}
+
+priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, owner: str) {
+    let (name, body) = match item.kind {
+        .Fn { body, .. } => ("$owner.${item.name}", body)
+        .Test { body, .. } => ("$owner.\"${item.name}\"", body)
+        _ => return
+    }
+    out.push(Function { name, span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
+}
+
+priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
+    match item.kind {
+        .Trait { members, .. } | .Service { members, .. } | .Layer { members, .. } | .Impl { members, .. } => members.clone()
+        _ => []
+    }
+}
+
+priv fn owner_name(source: str, tree: blood.Surface, item: blood.SurfaceItem) -> str {
+    let .Impl { trait_ty, for_ty, .. } = item.kind else { return "${item.ns}.${item.name}" }
+    let (of, on) = (tree.types[trait_ty.index()].span, tree.types[for_ty.index()].span)
+    "${item.ns}.${source[of.lo.to_u64()..of.hi.to_u64()]}_for_${source[on.lo.to_u64()..on.hi.to_u64()]}"
+}
+
+/// Scores one file, keeping why when it cannot be read or parsed.
+pub fn scan_file(path: str) -> File needs { std.sys.Fs } {
+    try {
+        let source = std.sys.Fs.read_text(path)?
+        let functions = functions(source, blood.parse(source)?)
+        File { path: path.clone(), source, functions }
+    } catch {
+        blood.Rejected { diags } => File { path: path.clone(), problem: .Some(refusal(diags)) }
+        std.sys.IoError { kind, .. } => File { path: path.clone(), problem: .Some("$kind") }
+        std.Malformed { .. } => File { path: path.clone(), problem: .Some("not UTF-8") }
+    }
+}
+
+priv fn refusal(diags: Vec<blood.Diag>) -> str {
+    for d in diags {
+        for a in d.args { if a is .Word { text } { return "byte ${blood.parse_offset(d)}: $text" } }
+    }
+    "refused by the parser"
+}
+
+/// Every Blood module at or under `root`, in path order. Hidden directories and the two manifest
+/// files, which hold data and not code, are skipped; a file named outright never is.
+pub fn blood_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.sys.Fs.stat(root)?.kind is .Dir) { return [root.clone()] }
+    let files: Vec<str> = []
+    let dirs: Vec<str> = [root.clone()]
+    while dirs.len() > 0 {
+        let dir = dirs.pop() ?? break
+        for entry in std.sys.Fs.list(dir)? {
+            let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
+            match entry.kind {
+                .Dir if !entry.name.starts_with(".") => dirs.push(path)
+                .File if is_module(entry.name) => files.push(path)
+                _ => ()
+            }
+        }
+    }
+    files.sort()
+    files
+}
+
+priv fn is_module(name: str) -> bool {
+    name.ends_with(".blood") && name != "package.blood" && name != "workspace.blood"
+}
