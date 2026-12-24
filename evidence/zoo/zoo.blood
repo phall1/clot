@@ -92,4 +92,5 @@ pub fn guard_or_later(s: Shape) -> u64 { match s { .Dot => 1, .Line { len } if l
 pub fn bool_match(a: bool) -> u64 { match a { true => 1, false => 2 } }
 pub fn defer_if(n: u64) -> u64 { let s: u64 = 0; defer { if s > 2 { s = 0 } }; if n > 3 { return 1 }; if n > 2 { return 2 }; s }
 pub fn min_call(n: u64) -> u64 { std.num.min(n, 5) }
-pub fn closure_fails(v: Vec<u64>) -> u64 { try { v.view_of().for_each_try { x => if one(x)? > 1 { fail Late {} } }?; 1 } catch { E1.Bad => 4, _ => 5 } }
+fn each(v: Vec<u64>, body: |u64| -> () fails E) fails E { for x in v { body(x)? } }
+pub fn closure_fails(v: Vec<u64>) -> u64 { try { each(v) { x => if one(x)? > 1 { fail Late {} } }?; 1 } catch { E1.Bad => 4, _ => 5 } }

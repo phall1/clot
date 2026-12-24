@@ -1,0 +1,232 @@
+/// The rules one at a time, then all together: programs drawn at random with the control-flow
+/// graph each one means, whose cyclomatic number the score must equal.
+namespace clot
+
+priv fn parsed(source: str) -> Vec<Function> fails { blood.Rejected } { functions(source, blood.parse_scoped(source, "")?) }
+
+priv fn score(body: str) -> u64 fails { blood.Rejected } { parsed("fn f() { $body }")?[0].complexity() }
+
+test "straight code has one path" {
+    assert score("")? == 1
+    assert score("let a = g(1); a.b(2); return a")? == 1
+    assert score("loop { break }")? == 1
+    assert score("defer close(); { a; b }")? == 1
+}
+
+test "each loop and branch adds one" {
+    assert score("if a { b }")? == 2
+    assert score("if a { b } else { c }")? == 2
+    assert score("if a { b } else if c { d } else { e }")? == 3
+    assert score("while a { b }")? == 2
+    assert score("for a in b { c }")? == 2
+    assert score("for a in b { if a { break 1 } } else { 2 }")? == 3
+    assert score("let a = [b for b in c]")? == 2
+    assert score("let a = [b for b in 0..c if b]")? == 3
+}
+
+test "each operator that may skip its right side adds one" {
+    assert score("a && b || c")? == 3
+    assert score("a & b | c")? == 1
+    assert score("a ?? b")? == 2
+    assert score("let .Some(a) = b else { return }")? == 2
+    assert score("let a = |b| { c }")? == 1
+}
+
+test "a call that may fail adds one however it is written" {
+    assert score("a()?")? == 2
+    assert score("try a()")? == 2
+    assert score("try { a()? }")? == 2
+    assert score("a() catch { _ => b }")? == 2
+    assert score("a()? catch { _ => b }")? == 2
+    assert score("with_timeout(a) { b }")? == 2
+}
+
+test "a handler adds one for each arm after the first" {
+    assert score("try { a()? } catch { _ => b }")? == 2
+    assert score("try { a()? } catch { A => b, _ => c }")? == 3
+    assert score("try { a()? } catch { A => b, _ => ? }")? == 3
+    assert score("try { a()? } catch { A if d => b, _ => c }")? == 4
+}
+
+test "a match adds one for each arm after the first and one for each guard" {
+    assert score("match a { _ => b }")? == 1
+    assert score("match a { .B => b, .C => c, _ => d }")? == 3
+    assert score("match a { .B | .C => b, _ => d }")? == 2
+    assert score("match a { .B(x) if x => b, _ => d }")? == 3
+}
+
+test "an arm only a failed guard can reach adds nothing of its own" {
+    assert score("match a { x if x > 1 => b, x if x > 0 => c, _ => d }")? == 3
+    assert score("match a { .B(x) if x => b, .B(y) => c, _ => d }")? == 3
+    assert score("match a { .B(1) if x => b, .B(y) => c, _ => d }")? == 4
+    assert score("match a { A.B { x, y } if x => b, .B { x: 1, .. } => c, _ => d }")? == 3
+    assert score("match a { A.B { x: 1, .. } if x => b, .B { y, .. } => c, _ => d }")? == 4
+    assert score("match a { (.B | .C, _) if x => b, (.C, 2) => c, _ => d }")? == 3
+    assert score("match a { .B if x => b, .B | .C => c, _ => d }")? == 4
+    assert score("match a { MAX if x => b, MAX => c, _ => d }")? == 3
+    assert score("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }")? == 4
+}
+
+test "an assertion adds nothing, and its condition counts as written" {
+    assert score("assert a")? == 1
+    assert score("let assert .Some(a) = b")? == 1
+    assert score("assert a && b")? == 2
+}
+
+test "a race adds one for each rival, and arms that all run add nothing" {
+    assert score("race { a, b, c }")? == 3
+    assert score("all { a, b }")? == 1
+    assert score("scope { fork { a } }")? == 1
+}
+
+test "a closure's choices belong to the function that writes it" {
+    assert score("a(b) { c => if c { d } }")? == 2
+    assert score("\"$${if a { b } else { c }}\"")? == 2
+}
+
+test "quoted code counts nowhere, and the generators spliced into it count here" {
+    assert score("quote { if a { b } }")? == 1
+    assert score("quote { $$(if a { b } else { c }) }")? == 2
+    assert score("quote { $$(quote { if a { b } }) }")? == 1
+}
+
+test "a signature adds nothing" {
+    assert parsed("fn f(a: u64 = b ?? c) requires a > 1 && a < 5 { a }")?[0].complexity() == 1
+}
+
+test "every function and test is found under the name the checker gives it" {
+    let found = parsed("namespace a\nfn b() {}\nfn a.c() {}\nfn T.d() {}\ntest \"e f\" {}\nimpl X for T { fn g(t: T) {} }\nlayer L: S { fn h() {} }")?
+    assert [f.name.clone() for f in found] == ["a.b", "a.c", "a.T.d", "a.e f", "a.X_for_T.g", "a.L.h"]
+}
+
+/// A program under construction, and the control-flow graph it stands for.
+priv struct Draft { priv text: str = "", priv nodes: u64 = 2, priv edges: Vec<(u64, u64)> = [] }
+
+priv const ENTRY: u64 = 0
+priv const EXIT: u64 = 1
+
+/// A new node, entered from `from`.
+priv fn Draft.after(mut d: Draft, from: u64) -> u64 {
+    d.nodes += 1
+    d.edges.push((from, d.nodes - 1))
+    d.nodes - 1
+}
+
+priv fn Draft.say(mut d: Draft, text: str) { d.text.push(text) }
+
+/// Writes `head { .. }` and gives the node its block ends in.
+priv fn Draft.block(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) -> u64 {
+    d.say(" {")
+    let at = d.after(from)
+    for _ in 0..t.pick(3) { at = d.statement(mut t, at, depth) }
+    d.say(" }")
+    at
+}
+
+/// Writes a condition and gives the nodes it leaves from when it holds and when it does not.
+priv fn Draft.condition(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) -> (u64, u64) {
+    let form = if depth == 0 { 0 } else { t.pick(4) }
+    if form < 2 { d.say(" a"); return (from, from) }
+    d.say(" (")
+    let (yes, no) = d.condition(mut t, from, depth - 1)
+    d.say(if form == 2 { " &&" } else { " ||" })
+    let rhs = d.after(if form == 2 { yes } else { no })
+    let (rhs_yes, rhs_no) = d.condition(mut t, rhs, depth - 1)
+    d.say(")")
+    let joined = d.after(if form == 2 { no } else { yes })
+    if form == 2 { d.edges.push((rhs_no, joined)); (rhs_yes, joined) } else { d.edges.push((rhs_yes, joined)); (joined, rhs_no) }
+}
+
+/// Writes one statement that starts at `from` and gives the node after it.
+priv fn Draft.statement(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) -> u64 {
+    d.say("\n")
+    match if depth == 0 { t.pick(3) } else { t.pick(9) } {
+        0 => { d.say("a()"); from }
+        1 => { d.say("a()?"); d.edges.push((from, EXIT)); d.after(from) }
+        2 => { d.say("a ?? b"); let other = d.after(from); let end = d.after(from); d.edges.push((other, end)); end }
+        3 | 4 => {
+            d.say("if")
+            let (yes, no) = d.condition(mut t, from, 2)
+            let then = d.block(mut t, yes, depth - 1)
+            let end = d.after(then)
+            if t.pick(2) == 0 { d.edges.push((no, end)); return end }
+            d.say(" else")
+            let other = d.block(mut t, no, depth - 1)
+            d.edges.push((other, end))
+            end
+        }
+        5 => {
+            let head = d.after(from)
+            d.say("while")
+            let (yes, no) = d.condition(mut t, head, 2)
+            let last = d.block(mut t, yes, depth - 1)
+            d.edges.push((last, head))
+            d.after(no)
+        }
+        6 => {
+            let head = d.after(from)
+            d.say("for a in b")
+            let last = d.block(mut t, head, depth - 1)
+            d.edges.push((last, head))
+            d.after(head)
+        }
+        7 => {
+            let end = d.nodes
+            d.nodes += 1
+            d.say("match a {")
+            for i in 0..t.pick(4) {
+                d.say("\n.V$i =>")
+                let last = d.block(mut t, from, depth - 1)
+                d.edges.push((last, end))
+            }
+            d.say("\n_ =>")
+            let last = d.block(mut t, from, depth - 1)
+            d.edges.push((last, end))
+            d.say(" }")
+            end
+        }
+        _ => {
+            let end = d.nodes
+            d.nodes += 1
+            d.say("match a {")
+            let rest = from
+            for _ in 0..t.pick(3) {
+                d.say("\nx if")
+                let (yes, no) = d.condition(mut t, rest, 1)
+                d.say(" =>")
+                let last = d.block(mut t, yes, depth - 1)
+                d.edges.push((last, end))
+                rest = d.after(no)
+            }
+            d.say("\n_ =>")
+            let last = d.block(mut t, rest, depth - 1)
+            d.edges.push((last, end))
+            d.say(" }")
+            end
+        }
+    }
+}
+
+test "the score of a random program is the cyclomatic number of its graph" (seed: u64, mut t: std.Tape) {
+    let d = Draft { text: "fn f() {" }
+    let at = ENTRY
+    for _ in 0..1 + t.pick(6) { at = d.statement(mut t, at, 4) }
+    d.edges.push((at, EXIT))
+    d.say("\n}")
+    std.test.assert_eq(d.text, parsed(d.text)?[0].complexity(), d.edges.len() + 2 - d.nodes)
+}
+
+test "every decision lies inside the function it counts for" (seed: u64, mut t: std.Tape) {
+    let source = ""
+    for i in 0..3 {
+        let d = Draft { text: "fn f$i() {" }
+        let _ = d.statement(mut t, ENTRY, 4)
+        source.push("${d.text}\n}\n")
+    }
+    for f in parsed(source)? {
+        for d in f.decisions {
+            assert f.body.lo < d.within.lo && d.within.hi <= f.body.hi
+            assert mark(source, d).lo >= d.within.lo
+        }
+    }
+}

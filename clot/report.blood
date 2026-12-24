@@ -10,7 +10,7 @@ pub fn rank(files: [File]) -> Vec<Ranked> {
         Ranked { file: i, function: j, complexity: files[i].functions[j].complexity() }
         for (i, j) in all_functions(files)
     ]
-    out.sort_by { a, b => b.complexity.cmp(a.complexity).then(a.file.cmp(b.file)).then(a.function.cmp(b.function)) }
+    out.sort_by_key { r => std.u64.MAX - r.complexity }
     out
 }
 

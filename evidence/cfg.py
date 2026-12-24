@@ -21,9 +21,9 @@ BLOCK = re.compile(r"(\w)(\d*)\(([\d ]*);([^#]*)#(\d+);(\d*);([\d ]*);([^)]*)\)"
 
 TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value that is true or false, built by branching
 
-# Decided elsewhere: assertions stop the program, a contract speaks about the call, and `catches`
-# answers for `try`.
-NO_CHOICE = {"letassert", "contract", "try"}
+# No choice of the body's: an assertion stops the program, a contract speaks about the call, and
+# `provide`, `let` and a block branch only to clean up. `catches` answers for `try`.
+NO_CHOICE = {"letassert", "contract", "try", "provide", "let", "block"}
 # Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
 RUNTIME = ("scope", "fork", "all", "race", "timeout")
 
@@ -58,7 +58,7 @@ def thread(blocks, source, edge):
     while at not in seen:
         seen.add(at)
         b = blocks[at]
-        if b.source in TRUTHS and b.forwards:
+        if b.source in TRUTHS and b.forwards and not b.binds:
             logic = True
         known = b.run(known)
         asserts = any(blocks[t].stops for t in b.targets)
@@ -79,30 +79,44 @@ def settle(blocks, at):
     return ("value", b.site, b.targets[0]) if b.source in TRUTHS and b.forwards and b.facts else None
 
 
-def catches(blocks, live):
-    """The arms each `try` can hand a failure to, less one. The checker knows some failures' types
-    and sends them straight to their arm; written down, they all meet at the `catch`."""
+def catches(blocks, live, under):
+    """The arms each `try` can hand a failure to, less one, by where each arm's code begins. The
+    checker knows some failures' types and sends them straight to their arm, or copies an arm for
+    each type; written down, they all meet at the `catch`. `under` is the `try` around each call."""
     arms = collections.defaultdict(set)
     after_guard = {t for b in live if blocks[b].kind == "b" for t in blocks[b].targets}
-    for b in live - after_guard:
-        if blocks[b].source == "try" and (blocks[b].kind == "s" or blocks[b].binds):
-            for t in blocks[b].targets:
-                if not (blocks[t].site == blocks[b].site and blocks[t].kind in "gs") and not blocks[t].stops:
-                    arms[blocks[b].site].add(t)
-    return {site: len(ways) - 1 for site, ways in arms.items()}
+    here = {blocks[b].site for b in live if blocks[b].source == "try"}
+    for i in live - after_guard:
+        b = blocks[i]
+        if b.source == "try" and (b.kind == "s" or b.binds):
+            arms[b.site] |= {arm_at(blocks, t, b.site) for t in b.targets if not blocks[t].stops}
+        elif b.kind == "f" and under.get(b.site) in here:
+            for t in b.targets[1:]:
+                while blocks[t].binds and blocks[t].site != under[b.site]:
+                    t = blocks[t].targets[0]
+                if blocks[t].site not in (b.site, under[b.site]):
+                    arms[under[b.site]].add(blocks[t].site)
+    return {site: len(ways - {None}) - 1 for site, ways in arms.items()}
 
 
-def decisions(blocks, stubs):
+def arm_at(blocks, at, home):
+    """The arm a block begins: its expression, or the `?` that passes the failure on."""
+    if blocks[at].site != home:
+        return blocks[at].site
+    return "?" if blocks[at].kind == "x" else None
+
+
+def decisions(blocks, under, stubs):
     """Ways out beyond the first of each source expression, by expression id. `stubs` are where an
     inlined closure leaves to; the edges into them are the closure's."""
     ways_from = [list(dict.fromkeys(thread(blocks, i, e) for e in range(len(b.targets)))) for i, b in enumerate(blocks)]
-    live, todo = set(), [0] + stubs
+    live, todo = set(), [0] + [s for s in stubs if s < len(blocks)]
     while todo:
         b = todo.pop()
         if b not in live:
             live.add(b)
             todo += ways_from[b]
-    out = collections.Counter(catches(blocks, live))
+    out = collections.Counter(catches(blocks, live, under))
     inner = set()
     for b in sorted(live):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
@@ -125,8 +139,10 @@ def decisions(blocks, stubs):
                 if here.kind != "g":
                     inner.add(at)
                 todo += ways_from[at]
-            elif here.site == blocks[b].site and here.source == "call":
-                ways.add("callee")  # still inside an `@inline` callee, whose choices are its own
+            elif here.site == blocks[b].site and (here.source == "call" or here.kind == "x"):
+                # Inside an `@inline` callee, whose choices are its own, or raising what a closure's
+                # caller will ask for by type.
+                ways.add("same place")
             else:
                 # A guard that follows `A | B` is copied for each alternative; the copies are one way.
                 copied = blocks[b].source in ("match", "try") and here.kind != "g" and here.site != blocks[b].site
@@ -164,13 +180,18 @@ def main():
     skipped = collections.Counter()
     results = collections.defaultdict(list)
     for file, name, nodes, text in dumped(sys.argv[2]):
-        kinds = {n.split("#")[1]: n.split("#")[0] for n in nodes.split()}
+        kinds, under = {}, {}
+        for kind, site in (n.split("#") for n in nodes.split()):
+            if kind.startswith("under"):
+                under[site] = kind[5:]
+            else:
+                kinds[site] = kind
         hits = functions.get((file, name))
         why = "derived, so nobody wrote it" if not hits else next((k for k in RUNTIME if k in kinds.values()), None)
         if why:
             skipped[why] += 1
             continue
-        found = [decisions(*g) for g in graphs(text, kinds)]
+        found = [decisions(blocks, under, stubs) for blocks, stubs in graphs(text, kinds)]
         got, said = sum(sum(d.values()) for d in found), sum(f["complexity"] - 1 for f in hits)
         results[got - said].append((file, name, said, got, nodes, [dict(d) for d in found], text))
     print(f"{len(results[0])} definitions equal, {sum(map(len, results.values())) - len(results[0])} differ")
