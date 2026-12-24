@@ -1,0 +1,95 @@
+/// One function per construct, so each rule meets the checker's graph alone.
+namespace zoo
+
+pub enum E1 { Bad, Worse }
+pub struct Late {}
+pub enum Shape { Dot, Line { len: u64 }, Box { w: u64, h: u64 } }
+fn one(n: u64) -> u64 fails { E1 } { if n > 3 { fail E1.Bad } else { n } }
+fn two(n: u64) -> u64 fails { E1, Late } { if n > 5 { fail Late {} } else { one(n)? } }
+pub fn straight(n: u64) -> u64 { let a = n + 1; a * 2 }
+pub fn if_only(n: u64) -> u64 { let a = n; if n > 2 { a = 3 }; a }
+pub fn if_else(n: u64) -> u64 { if n > 2 { 1 } else { 0 } }
+pub fn else_if(n: u64) -> u64 { if n > 2 { 1 } else if n > 1 { 2 } else { 0 } }
+pub fn and_if(a: bool, b: bool) -> u64 { if a && b { 1 } else { 0 } }
+pub fn and_value(a: bool, b: bool) -> bool { a && b }
+pub fn or_value(a: bool, b: bool, c: bool) -> bool { a || b || c }
+pub fn mixed(a: bool, b: bool, c: bool) -> u64 { if (a || b) && !c { 1 } else { 0 } }
+pub fn not_and(a: bool, b: bool) -> bool { !(a && b) }
+pub fn while_loop(n: u64) -> u64 { let i: u64 = 0; while i < n { i += 1 }; i }
+pub fn while_and(n: u64) -> u64 { let i: u64 = 0; while i < n && i < 9 { i += 1 }; i }
+pub fn bare_loop(n: u64) -> u64 { let i = n; loop { i += 1; if i > 9 { break i } } }
+pub fn for_range(n: u64) -> u64 { let s: u64 = 0; for i in 0..n { s += i }; s }
+pub fn for_vec(v: Vec<u64>) -> u64 { let s: u64 = 0; for i in v { s += i }; s }
+pub fn for_empty(v: Vec<u64>) { for _ in v { } }
+pub fn for_else(v: Vec<u64>) -> bool { for i in v { if i > 3 { break true } } else { false } }
+pub fn for_break(v: Vec<u64>) -> u64 { let s: u64 = 0; for i in v { if i > 3 { break }; if i == 2 { continue }; s += i }; s }
+pub fn comp(v: Vec<u64>) -> Vec<u64> { [i + 1 for i in v] }
+pub fn comp_if(v: Vec<u64>) -> Vec<u64> { [i + 1 for i in v if i > 2] }
+pub fn comp_if_and(n: u64) -> Vec<u64> { [i + 1 for i in 0..n if i > 2 && i < 9] }
+pub fn match_enum(s: Shape) -> u64 { match s { .Dot => 0, .Line { len } => len, .Box { w, h } => w * h } }
+pub fn match_wild(s: Shape) -> u64 { match s { .Dot => 0, _ => 1 } }
+pub fn match_or(s: Shape) -> u64 { match s { .Dot | .Line { .. } => 0, .Box { .. } => 1 } }
+pub fn match_or_lit(n: u64) -> u64 { match n { 1 | 2 | 3 => 0, 7 => 1, _ => 2 } }
+pub fn match_nested(s: Option<Shape>) -> u64 { match s { .Some(.Dot) => 0, .Some(.Line { len }) => len, .Some(_) => 5, .None => 7 } }
+pub fn match_tuple(a: Option<u64>, b: Option<u64>) -> u64 { match (a, b) { (.Some(x), .Some(y)) => x + y, (.Some(x), .None) => x, (.None, .Some(y)) => y, (.None, .None) => 0 } }
+pub fn match_tuple_wild(a: Option<u64>, b: Option<u64>) -> u64 { match (a, b) { (.Some(x), .Some(y)) => x + y, _ => 0 } }
+pub fn match_str(s: str) -> u64 { match s { "a" => 1, "bc" => 2, _ => 3 } }
+pub fn match_guard(s: Shape) -> u64 { match s { .Line { len } if len > 4 => 9, .Line { len } => len, _ => 0 } }
+pub fn match_guard_and(s: Shape, b: bool) -> u64 { match s { .Line { len } if len > 4 && b => 9, _ => 0 } }
+pub fn match_guard_or(n: u64, b: bool) -> u64 { match n { 1 | 2 if b => 9, _ => 0 } }
+pub fn match_one(s: Late) -> u64 { match s { Late {} => 4 } }
+pub fn match_same(s: Shape) -> u64 { let n: u64 = 1; match s { .Dot => (), .Line { .. } => (), .Box { .. } => n = 2 }; n }
+pub fn is_value(s: Shape) -> bool { s is .Dot }
+pub fn is_if(s: Shape) -> u64 { if s is .Line { len } { len } else { 0 } }
+pub fn is_nested(s: Option<Shape>) -> u64 { if s is .Some(.Line { len }) && len > 2 { len } else { 0 } }
+pub fn is_or(s: Shape) -> bool { s is .Dot | .Line { .. } }
+pub fn while_is(v: Vec<u64>) -> u64 { let s: u64 = 0; let i: u64 = 0; while (try v.get(i)) is .Ok(x) { s += x; i += 1 }; s }
+pub fn let_else(s: Shape) -> u64 { let .Line { len } = s else { return 0 }; len }
+pub fn let_assert(s: Shape) -> u64 { let assert .Line { len } = s; len }
+pub fn let_else_trap(s: Shape) -> u64 { let .Line { len } = s else { assert false; return 1 }; len }
+pub fn asserts(n: u64) -> u64 { assert n > 1; n }
+pub fn assert_and(n: u64) -> u64 { assert n > 1 && n < 9; n }
+pub fn assert_is(s: Shape) { assert s is .Dot }
+pub fn question(n: u64) -> u64 fails { E1 } { one(n)? + 1 }
+pub fn question_two(n: u64) -> u64 fails { E1, Late } { two(n)? + 1 }
+pub fn question_tail(n: u64) -> u64 fails { E1 } { one(n)? }
+pub fn fails_only(n: u64) -> u64 fails { E1 } { fail E1.Worse }
+pub fn default(n: u64) -> u64 { one(n) ?? 4 }
+pub fn default_option(n: Option<u64>) -> u64 { n ?? 4 }
+pub fn default_return(n: Option<u64>) -> u64 { let a = n ?? return 0; a + 1 }
+pub fn default_const(n: u64) -> bool { (one(n) ?? 1) == 1 }
+pub fn option_question(n: Option<u64>) -> Option<u64> { .Some(n? + 1) }
+pub fn try_call(n: u64) -> Result<u64, E1> { try one(n) }
+pub fn try_call_nested(n: u64) -> Result<u64, E1> fails { E1 } { try one(one(n)?) }
+pub fn try_block(n: u64) -> Result<u64, E1> { try { one(n)? + 1 } }
+pub fn try_catch(n: u64) -> u64 { try { one(n)? } catch { _ => 7 } }
+pub fn try_catch_arms(n: u64) -> u64 { try { one(n)? } catch { E1.Bad => 7, E1.Worse => 8 } }
+pub fn try_catch_types(n: u64) -> u64 { try { two(n)? } catch { E1.Bad => 7, E1.Worse => 8, Late {} => 9 } }
+pub fn try_catch_two(n: u64) -> u64 { try { one(n)? + one(n + 1)? } catch { _ => 7 } }
+pub fn try_catch_guard(n: u64) -> u64 { try { one(n)? } catch { E1.Bad if n > 4 => 8, _ => 7 } }
+pub fn try_catch_pass(n: u64) -> u64 fails { E1 } { try { two(n)? } catch { Late {} => 9, _ => ? } }
+pub fn catch_call(n: u64) -> u64 { one(n) catch { _ => 7 } }
+pub fn catch_call_arms(n: u64) -> u64 { two(n) catch { E1.Bad => 7, E1.Worse => 8, Late {} => 9 } }
+pub fn catch_q(n: u64) -> u64 { one(n)? catch { _ => 7 } }
+pub fn closure(v: Vec<u64>) -> Vec<u64> needs { std.tasks.Tasks } { std.tasks.par_map(v) { x => if x > 2 { 1 } else { 0 } } }
+pub fn defers(n: u64) -> u64 fails { E1 } { let s: u64 = 0; defer { if n > 2 { s = 1 } }; one(n)? + one(n + 2)? }
+pub fn errdefers(n: u64) -> u64 fails { E1 } { let s: u64 = 0; errdefer { s += 1 }; one(n)? }
+pub fn interpolate(n: u64) -> str { "a ${if n > 1 { "x" } else { "y" }} b" }
+pub fn if_assign_bool(n: u64) -> bool { if n > 3 { true } else { n == 1 } }
+pub fn tail_loop(n: u64) -> u64 { loop (i: u64 = 0, s: u64 = 0) { if i == n { break s }; continue(i + 1, s + i) } }
+pub fn scoped(n: u64) -> u64 needs { std.tasks.Tasks } { scope { let t = fork { n + 1 }; std.tasks.Task.join_ok(move t) } }
+pub fn alls(n: u64) -> u64 needs { std.tasks.Tasks } { let (a, b) = all { n + 1, n + 2 }; a + b }
+pub fn alls_fail(n: u64) -> u64 needs { std.tasks.Tasks } fails { E1 } { let (a, b) = all { one(n)?, one(n + 2)? }; a + b }
+pub fn races(n: u64) -> u64 needs { std.tasks.Tasks } { race { n + 1, n + 2 } }
+pub fn races_ok(n: u64) -> u64 needs { std.tasks.Tasks } fails { E1 } { race_ok { one(n)?, one(n + 2)? } }
+pub fn timed(n: u64) -> u64 needs { std.tasks.Tasks } fails { std.tasks.Timeout } { with_timeout(std.time.millis(5)) { n + 1 } }
+pub fn late(n: u64) -> u64 fails { Late } { if n > 7 { fail Late {} } else { n } }
+pub fn try_catch_split(n: u64) -> u64 { try { one(n)? + late(n)? } catch { E1.Bad => 7, E1.Worse => 8, Late {} => 9 } }
+pub fn try_fail_inside(n: u64) -> u64 { try { if n > 4 { fail Late {} }; one(n)? } catch { Late {} => 1, _ => 9 } }
+pub fn guard_chain(n: u64) -> u64 { match n { x if x > 9 => 1, x if x > 5 => 2, _ => 0 } }
+pub fn guard_all(a: Option<u64>) -> u64 { match a { .Some(x) if x > 9 => 1, .Some(x) if x > 5 => 2, .Some(_) => 3, .None => 0 } }
+pub fn guard_or_later(s: Shape) -> u64 { match s { .Dot => 1, .Line { len } if len > 5 => 2, .Line { .. } | .Box { .. } => 3 } }
+pub fn bool_match(a: bool) -> u64 { match a { true => 1, false => 2 } }
+pub fn defer_if(n: u64) -> u64 { let s: u64 = 0; defer { if s > 2 { s = 0 } }; if n > 3 { return 1 }; if n > 2 { return 2 }; s }
+pub fn min_call(n: u64) -> u64 { std.num.min(n, 5) }
+pub fn closure_fails(v: Vec<u64>) -> u64 { try { v.view_of().for_each_try { x => if one(x)? > 1 { fail Late {} } }?; 1 } catch { E1.Bad => 4, _ => 5 } }

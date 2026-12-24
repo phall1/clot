@@ -1,34 +1,49 @@
 #!/usr/bin/env python3
-"""Checks clot against the control-flow graphs the Blood checker builds. `cfg.py REPORT.json DUMP`
+"""Checks clot against the control-flow graphs the Blood checker builds. `cfg.py REPORT.json DUMP [N]`
 
 DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
-every graph the checker made for it. A graph's cyclomatic number is 1 plus, for each decision, its
-ways out beyond the first. Reading decisions off the checker's blocks takes three steps, none of
-which looks at the source:
+every graph the checker made for it. Its cyclomatic number is 1 plus, for each decision, its ways
+out beyond the first. Four steps read decisions off the checker's blocks. None looks at the source.
 
-1. A block that only forwards a constant into a branch on it (how `a || b` reaches an `if`) goes
-   straight to the side that constant picks, so no test is counted twice.
+1. `a || b` and `x is P` put a constant in a temporary and branch on it again. That edge goes
+   straight to the side the constant picks. When the value is kept, writing 1 and writing 0 are one
+   way out: `x is P` chooses no more than `x == y` does.
 2. Blocks that test one source expression, such as the tree one `match` compiles to, are one
    decision with as many ways out as the blocks it hands control to.
-3. A way out that only traps is not a path: nothing in the program can follow it.
+3. An empty block that stops the program is not a way out: it is where an `assert` fails, or a case
+   the checker proved cannot happen. `let assert` is an assertion too.
+4. Cleanup that the checker copies onto every exit is written once, so it counts once.
 """
 import collections, json, re, sys
 
 BLOCK = re.compile(r"(\w)(\d*)\(([\d ]*);([^#]*)#(\d+);(\d*);([\d ]*);([^)]*)\)")
 
 
+TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value that is true or false, built by branching
+
+# Decided elsewhere: assertions stop the program, a contract speaks about the call, and `catches`
+# answers for `try`.
+NO_CHOICE = {"letassert", "contract", "try"}
+# Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
+RUNTIME = ("scope", "fork", "all", "race", "timeout")
+
+
 class Block:
-    def __init__(self, kind, site, _params, facts, real, cond, targets, _):
+    def __init__(self, kinds, kind, site, _params, facts, real, cond, targets, _):
         self.kind, self.site, self.real, self.cond = kind, site, int(real), cond
         self.targets = [int(t) for t in targets.split()]
         self.facts = [f.split("=") for f in facts.split(",") if f]
+        self.source = kinds.get(site)
+        self.forwards = kind == "g" and self.real == 0
+        self.binds = self.forwards and all(name[0] != "T" for name, _ in self.facts)
+        self.stops = kind in "tu" and self.real == 0 and not self.facts
 
     def run(self, known):
-        """The constants held after this block, by temp, given those before it."""
+        """The constants held after this block, by temporary, given those before it."""
         known = dict(known)
         for name, fact in self.facts:
-            if name[0] == "L" or fact[0] == "L":
-                known[name] = None  # a variable the source wrote and tests again is two decisions
+            if name[0] in "LP" or fact[0] in "LP":
+                known[name] = None  # a place the source wrote and tests again is a second decision
             elif fact.startswith("!"):
                 known[name] = {"0": "1", "1": "0"}.get(known.get(fact[1:]))
             else:
@@ -37,100 +52,134 @@ class Block:
 
 
 def thread(blocks, source, edge):
-    """Where an edge ends up once branches on constants its source set are taken."""
-    known = blocks[source].run({})
+    """Where an edge ends up once the branches a `&&` or `||` settles for it are taken."""
     at = first = blocks[source].targets[edge]
-    seen = set()
+    known, logic, seen = {}, False, set()
     while at not in seen:
         seen.add(at)
         b = blocks[at]
+        if b.source in TRUTHS and b.forwards:
+            logic = True
         known = b.run(known)
-        if b.kind == "b" and known.get(b.cond) is not None:
+        asserts = any(blocks[t].stops for t in b.targets)
+        if logic and b.kind == "b" and not asserts and known.get(b.cond) is not None:
             first = at = b.targets[known[b.cond] == "0"]
-        elif b.kind == "g" and b.real == 0:
-            at = b.targets[0]  # it may forward a constant; if none is ever tested, stay at `first`
+        elif b.forwards:
+            at = b.targets[0]
         else:
             break
     return first
 
 
 def settle(blocks, at):
-    """What a way out amounts to: itself, or the constant one expression settles on. `a && b` kept
-    as a value branches on `b` only to write down 1 or 0; both writes are the `&&`'s."""
-    first = at
-    while blocks[at].kind == "g" and blocks[at].real == 0 and not blocks[at].facts:
-        at = blocks[at].targets[0]
-        if at == first:
-            return first
+    """A way out of a `&&` or `||` kept as a value: both writes of its constant are its own."""
     b = blocks[at]
-    writes = b.kind == "g" and b.real == 0 and any(name[0] == "T" for name, _ in b.facts)
-    return ("value", b.site, b.targets[0]) if writes else first
+    while b.forwards and not b.facts and b.targets[0] != at:
+        at, b = b.targets[0], blocks[b.targets[0]]
+    return ("value", b.site, b.targets[0]) if b.source in TRUTHS and b.forwards and b.facts else None
 
 
-def decisions(blocks):
-    """Ways out beyond the first of each source expression, by expression id."""
+def catches(blocks, live):
+    """The arms each `try` can hand a failure to, less one. The checker knows some failures' types
+    and sends them straight to their arm; written down, they all meet at the `catch`."""
+    arms = collections.defaultdict(set)
+    after_guard = {t for b in live if blocks[b].kind == "b" for t in blocks[b].targets}
+    for b in live - after_guard:
+        if blocks[b].source == "try" and (blocks[b].kind == "s" or blocks[b].binds):
+            for t in blocks[b].targets:
+                if not (blocks[t].site == blocks[b].site and blocks[t].kind in "gs") and not blocks[t].stops:
+                    arms[blocks[b].site].add(t)
+    return {site: len(ways) - 1 for site, ways in arms.items()}
+
+
+def decisions(blocks, stubs):
+    """Ways out beyond the first of each source expression, by expression id. `stubs` are where an
+    inlined closure leaves to; the edges into them are the closure's."""
     ways_from = [list(dict.fromkeys(thread(blocks, i, e) for e in range(len(b.targets)))) for i, b in enumerate(blocks)]
-    live, todo = set(), [0]
+    live, todo = set(), [0] + stubs
     while todo:
         b = todo.pop()
         if b not in live:
             live.add(b)
             todo += ways_from[b]
-    out = collections.Counter()
+    out = collections.Counter(catches(blocks, live))
     inner = set()
     for b in sorted(live):
-        if len(ways_from[b]) < 2 or b in inner:
+        if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
+            out[blocks[b].site] = 1
+            continue
+        if len(ways_from[b]) < 2 or b in inner or blocks[b].source in NO_CHOICE:
             continue
         ways, seen, todo = set(), {b}, list(ways_from[b])
         while todo:
             at = todo.pop()
+            if at == b:
+                ways.add(b)
             if at in seen:
                 continue
             seen.add(at)
             here = blocks[at]
-            if here.kind in "tu":
+            if here.stops:
                 continue
-            if here.site == blocks[b].site and here.targets and (len(here.targets) > 1 or here.real == 0):
-                inner.add(at)
+            if here.site == blocks[b].site and (here.real == 0 or here.source == "cmp") and (len(ways_from[at]) > 1 or here.binds):
+                if here.kind != "g":
+                    inner.add(at)
                 todo += ways_from[at]
+            elif here.site == blocks[b].site and here.source == "call":
+                ways.add("callee")  # still inside an `@inline` callee, whose choices are its own
             else:
-                ways.add(settle(blocks, at))
-        # Cleanup the checker copies onto each exit repeats its decisions; the source has them once.
+                # A guard that follows `A | B` is copied for each alternative; the copies are one way.
+                copied = blocks[b].source in ("match", "try") and here.kind != "g" and here.site != blocks[b].site
+                ways.add(settle(blocks, at) or ((here.kind, here.site) if copied else at))
         out[blocks[b].site] = max(out[blocks[b].site], len(ways) - 1)
     return out
 
 
-def graphs(text):
-    for body in re.findall(r"G\[(.*?)\]", text):
-        yield [Block(*m) for m in BLOCK.findall(body)]
+def graphs(text, kinds):
+    for stubs, body in re.findall(r"G<([\d ]*)>\[(.*?)\]", text):
+        if body:
+            yield [Block(kinds, *m) for m in BLOCK.findall(body)], [int(s) for s in stubs.split()]
+
+
+def dumped(path):
+    """Each checked definition of a dump once: its file, name, expression kinds and graphs."""
+    seen = set()
+    for line in open(path, errors="replace"):
+        at = line.find("CXD\t")
+        if at < 0 or line[at + 4] == "-" or line[-1] != "\n":  # a type or a constant has no body
+            continue
+        _, file, name, kinds, text = line[at:].split("\t", 4)
+        if (file, name) not in seen:
+            seen.add((file, name))
+            yield file, name, kinds, text
 
 
 def main():
+    alone = {(file, name) for file, name, _, _ in dumped(sys.argv[2])}
     functions = collections.defaultdict(list)
     for f in json.load(open(sys.argv[1]))["functions"]:
-        functions[f["file"], f["name"].split('"')[1] if '"' in f["name"] else f["name"]].append(f)
-    seen = set()
+        name = re.sub(r'\."(.*)"$', r".\1", f["name"])
+        # The checker answers for a whole `impl` or `layer` at once.
+        functions[f["file"], name if (f["file"], name) in alone else name.rsplit(".", 1)[0]].append(f)
+    skipped = collections.Counter()
     results = collections.defaultdict(list)
-    for line in open(sys.argv[2], errors="replace"):
-        at = line.find("CXD\t")
-        if at < 0:
+    for file, name, nodes, text in dumped(sys.argv[2]):
+        kinds = {n.split("#")[1]: n.split("#")[0] for n in nodes.split()}
+        hits = functions.get((file, name))
+        why = "derived, so nobody wrote it" if not hits else next((k for k in RUNTIME if k in kinds.values()), None)
+        if why:
+            skipped[why] += 1
             continue
-        _, path, label, nodes, text = line[at:].rstrip("\n").split("\t", 4)
-        if (path, label) in seen:
-            continue
-        seen.add((path, label))
-        hits = functions.get((path, label), [])
-        if len(hits) != 1:
-            results["unmatched"].append((path, label))
-            continue
-        found = [decisions(g) for g in graphs(text)]
-        got = 1 + sum(sum(d.values()) for d in found)
-        results[got - hits[0]["complexity"]].append((path, label, hits[0]["complexity"], got, nodes, [dict(d) for d in found], text))
-    print(", ".join(f"{k}: {len(v)}" for k, v in sorted(results.items(), key=lambda kv: -len(kv[1]))))
+        found = [decisions(*g) for g in graphs(text, kinds)]
+        got, said = sum(sum(d.values()) for d in found), sum(f["complexity"] - 1 for f in hits)
+        results[got - said].append((file, name, said, got, nodes, [dict(d) for d in found], text))
+    print(f"{len(results[0])} definitions equal, {sum(map(len, results.values())) - len(results[0])} differ")
+    for why, n in skipped.most_common():
+        print(f"{n} skipped: {why}")
     for k, rows in results.items():
         if k != 0:
             for row in sorted(rows, key=lambda r: len(r[-1]))[: int(sys.argv[3]) if len(sys.argv) > 3 else 5]:
-                print(k, *row, sep="\t")
+                print(f"{k:+}", *row, sep="\t")
 
 
 if __name__ == "__main__":

@@ -25,10 +25,17 @@ priv fn Targets.of(targets: [str]) -> Targets needs { std.sys.Fs } fails { std.s
     out
 }
 
+/// How many files a worker takes at a time.
+const RUN: u64 = 16
+
 pub fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let found: Vec<str> = []
     for p in paths { for f in blood_files(p)? { found.push(f.clone()) } }
-    std.tasks.par_map_dynamic(found, 4) { path => scan_file(path) }
+    let runs = [i * RUN for i in 0..(found.len() + RUN - 1) / RUN]
+    let batches = std.tasks.par_map_dynamic(runs, 1) { lo => scan_files(found[lo..std.num.min(lo + RUN, found.len())]) }
+    let files: Vec<File> = Vec.with_capacity(found.len())
+    for batch in move batches { files.append_move(move batch) }
+    files
 }
 
 /// Whether `query` names `f`: its full name, or its last dotted parts.

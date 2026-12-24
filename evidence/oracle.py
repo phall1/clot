@@ -80,21 +80,104 @@ def is_operand_end(t):
     return bool(WORD.fullmatch(t)) and t not in KEYWORDS
 
 
+def is_prefix(t):
+    """Whether a value can start at `t`, so the word before it is an operator and not a name."""
+    return t == b"(" or t in (b'"', b"0", b".") or bool(WORD.fullmatch(t)) and t not in (b"is",)
+
+
 BLOCKS = {b"if", b"else", b"while", b"for", b"match", b"catch"}
 KEYWORDS = {b"if", b"while", b"match", b"return", b"break", b"in", b"else", b"fail", b"assert", b"move", b"mut", b"let", b"is"}
 
 
-def count(tokens):
+def count(tokens, src=b""):
     """Decisions by kind, from bracket structure alone."""
     n = collections.Counter()
-    for kind, weight, _ in walk([t for t, _ in tokens]):
+    texts = [t for t, _ in tokens]
+    arms = collections.defaultdict(list)  # each `=>`, by the `{` its match opens
+    for kind, weight, _, i, home in walk(texts):
         n[kind] += weight
+        if kind == "=>" and weight:
+            arms[home].append(i)
+    for found in arms.values():
+        n["=>"] -= after_guards(texts, [at for _, at in tokens], src, found)
     return n
 
 
+def after_guards(texts, at, src, arrows):
+    """How many arms only a guard's failure can reach: a guarded arm above matches all they do."""
+    guarded, n = [], 0
+    for arrow in arrows:
+        start, guard = arrow, None
+        while True:  # back to the `{`, `,` or new line the arm begins after
+            start -= 1
+            if texts[start] in (b")", b"]", b"}"):
+                depth = 1
+                while depth:
+                    start -= 1
+                    depth += (texts[start] in (b")", b"]", b"}")) - (texts[start] in OPEN)
+            if texts[start] == b"if":
+                guard = start
+            joins = (b"|", b"||", b"&&", b"if", b"(")
+            fresh = b"\n" in src[at[start - 1] : at[start]] and texts[start - 1] not in joins and texts[start] not in joins[:4]
+            if fresh or texts[start - 1] in (b",", b"{"):
+                break
+        words = [src[at[k] : at[k + 1]].strip() if texts[k] in (b'"', b"0") else texts[k] for k in range(start, guard or arrow)]
+        alts, _ = pattern(words, 0)
+        n += all(any(wider(g, a) for g in guarded) for a in alts)
+        if guard:
+            guarded += alts
+    return n
+
+
+def pattern(t, i):
+    """The alternatives at `t[i:]`: ("any",), ("is", word) or (word, {field: alternatives})."""
+    alts = []
+    while True:
+        head = b""
+        while i < len(t) and t[i] not in (b"(", b"{", b"|", b",", b")", b"}"):
+            head += t[i]
+            i += 1
+        name = re.fullmatch(rb"[a-z_]\w*", head)
+        if i < len(t) and t[i] in (b"(", b"{"):
+            close, fields, n = OPEN[t[i]], {}, 0
+            i += 1
+            while t[i] != close:
+                if t[i] == b",":
+                    i += 1
+                elif t[i : i + 2] == [b"..", close]:
+                    i += 1
+                elif close == b"}" and t[i + 1] == b":":
+                    key = t[i]
+                    fields[key], i = pattern(t, i + 2)
+                elif close == b"}":
+                    fields[t[i]], i = [("any",)], i + 1
+                else:
+                    fields[n], i = pattern(t, i)
+                    n += 1
+            i += 1
+            alts.append((head.split(b".")[-1], fields))
+        elif name and head not in (b"true", b"false"):
+            alts.append(("any",))
+        else:
+            alts.append((head.split(b".")[-1], {}))
+        if i < len(t) and t[i] == b"|":
+            i += 1
+        else:
+            return alts, i
+
+
+def wider(a, b):
+    """Whether the alternative `a` matches all that `b` does."""
+    if a == ("any",):
+        return True
+    return a[0] == b[0] and all(
+        all(any(wider(x, y) for x in alts) for y in b[1].get(k, [("any",)])) for k, alts in a[1].items()
+    )
+
+
 def walk(texts):
-    """Yield (kind, weight, blocks open around it) for each token that bears on control flow."""
-    stack = []  # (closer, owner): what opened each bracket still open
+    """Yield (kind, weight, blocks open around it, index, the bracket it sits in) for each token that bears on control flow."""
+    stack = []  # (closer, owner, index): what opened each bracket still open
     pending = []  # (depth, word): block heads whose `{` has not come yet
     closed = b""  # owner of the bracket that closed last
     template = [0]  # quotes open here; a splice runs outside the template around it
@@ -102,7 +185,8 @@ def walk(texts):
         prev = texts[i - 1] if i else b""
         after = texts[i + 1] if i + 1 < len(texts) else b""
         live = template[-1] == 0
-        nesting = sum(owner in BLOCKS for _, owner in stack)
+        home = stack[-1][2:] if stack else (-1,)
+        nesting = sum(owner in BLOCKS for _, owner, _ in stack)
         if t in OPEN:
             owner = b""
             if t == b"{" and pending and pending[-1][0] == len(stack):
@@ -115,9 +199,9 @@ def walk(texts):
                 template.append(0)
             if owner == b"quote":
                 template.append(template[-1] + 1)
-            stack.append((OPEN[t], owner))
+            stack.append((OPEN[t], owner, i))
         elif t in (b")", b"]", b"}"):
-            want, closed = stack.pop()
+            want, closed, _ = stack.pop()
             assert want == t, (want, t, i)
             if closed in (b"splice", b"quote"):
                 template.pop()
@@ -125,31 +209,39 @@ def walk(texts):
             continue
         elif t in (b"if", b"while", b"for", b"match", b"quote", b"try", b"catch", b"else"):
             header = pending and pending[-1][0] == len(stack)
+            if t == b"try" and after != b"{" and is_prefix(after):
+                yield "try", live, nesting, i, home
             if t in (b"try", b"catch", b"quote") and after != b"{" or t == b"quote" and header:
                 continue  # an ordinary name, as in `while b != quote {`
             guard = t == b"if" and stack and stack[-1][1] in (b"match", b"catch") and is_arm_guard(texts, i)
             comprehension = t in (b"if", b"for") and stack and stack[-1][0] == b"]" and is_operand_end(prev)
             if t == b"else":
                 chained = prev == b"}" and closed in (b"if", b"for")
-                yield ("block", 0, nesting) if chained else ("else", live, nesting)
+                yield ("block", 0, nesting, i, home) if chained else ("else", live, nesting, i, home)
                 if after == b"if":
                     continue
             elif t in (b"if", b"while", b"for"):
-                yield "elif" if prev == b"else" else t.decode(), live, nesting
+                yield "elif" if prev == b"else" else t.decode(), live, nesting, i, home
             elif t == b"catch" and closed != b"try" and prev != b"?":
-                yield "?", live, nesting  # `f() catch { .. }` fails without a `?`
+                yield "?", live, nesting, i, home  # `f() catch { .. }` fails without a `?`
             if t in (b"match", b"catch"):
-                yield t.decode(), -live, nesting  # its first arm is free
+                yield t.decode(), -live, nesting, i, home  # its first arm is free
             if not guard and not comprehension:
                 pending.append((len(stack), t))
+        elif t == b"with_timeout" and after == b"(":
+            yield "timeout", live, nesting, i, home
+        elif t in (b"race", b"race_ok") and after == b"{" and prev not in (b"match", b"if", b"while", b"in"):
+            pending.append((len(stack), b"race"))
+        elif t == b"," and stack and stack[-1][1] == b"race" and after != b"}":
+            yield "race", live, nesting, i, home
         elif t == b"=>" and stack and stack[-1][1] in (b"match", b"catch"):
-            yield "=>", live, nesting
+            yield "=>", live, nesting, i, home
         elif t in (b"&&", b"??"):
-            yield t.decode(), live, nesting
+            yield t.decode(), live, nesting, i, home
         elif t == b"||" and is_operand_end(prev):
-            yield "||", live, nesting
+            yield "||", live, nesting, i, home
         elif t == b"?" and is_operand_end(prev):
-            yield "?", live, nesting
+            yield "?", live, nesting, i, home
 
 
 def is_head_brace(texts, i, word):
@@ -190,7 +282,7 @@ def recount(job):
     for f in functions:
         tokens = []
         lex(src, f["body"][0], tokens, end=f["body"][1])
-        n = count(tokens)
+        n = count(tokens, src)
         if sum(n.values()) + 1 != f["complexity"]:
             out.append(f"{f['file']}:{f['line']} {f['name']}: clot {f['complexity']}, oracle {sum(n.values()) + 1} {dict(collections.Counter(d['choice'][7:] for d in f['decisions']))} {dict(n)}")
     return out

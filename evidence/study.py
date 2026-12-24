@@ -51,7 +51,7 @@ def metrics(job):
         texts = [t for t, _ in tokens]
         kinds = collections.Counter(d["choice"].split(".")[1] for d in f["decisions"])
         steps = list(walk(texts))
-        cognitive = sum(1 + depth if k in STRUCTURES else k in ("elif", "block", "&&", "||") for k, _, depth in steps)
+        cognitive = sum(1 + depth if k in STRUCTURES else k in ("elif", "block", "&&", "||") for k, _, depth, *_ in steps)
         whiles, loops = kinds["While"], texts.count(b"loop")
         rows.append({
             "tokens": len(texts),
@@ -61,7 +61,7 @@ def metrics(job):
             "clot": f["complexity"],
             "one per match": f["complexity"] - kinds["Arm"] + texts.count(b"match"),
             "cognitive": cognitive,
-            "nesting": max((depth for _, _, depth in steps), default=0),
+            "nesting": max((depth for _, _, depth, *_ in steps), default=0),
             "`?` only": kinds["Propagate"],
             "clot, `?` twice": f["complexity"] + kinds["Propagate"],
             "clot + calls": f["complexity"] + sum(t == b"(" and re.match(rb"\w", p) is not None for p, t in zip(texts, texts[1:])),

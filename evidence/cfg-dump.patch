@@ -1,0 +1,158 @@
+diff --git a/compiler/check/pattern/decide.blood b/compiler/check/pattern/decide.blood
+index 65d7d891..3b027010 100644
+--- a/compiler/check/pattern/decide.blood
++++ b/compiler/check/pattern/decide.blood
+@@ -20,7 +20,7 @@ pub struct PatCase { place: PatPlace, whole: blood.cfg.PlaceId, stacked: bool =
+ /// A match guard written into its own blocks: a leaf jumps to `entry` once its guard's views are
+ /// bound; `tested` is the open block that holds its value `cond` (None when it never finishes).
+ /// Each leaf that reaches it records its exit.
+-pub struct PatGuard { entry: blood.cfg.BlockId, tested: Option<blood.cfg.BlockId>, cond: Option<blood.cfg.TempId>, exits: Vec<PatGuardExit> = [] }
++pub struct PatGuard { entry: blood.cfg.BlockId, tested: Option<blood.cfg.BlockId>, cond: Option<blood.cfg.TempId>, exits: Vec<PatGuardExit> = [], at: u32 = 0 }
+ /// One leaf's way through a guard: the block it enters it from, the pad a true guard goes to (which
+ /// binds the leaf's locals, then enters the arm's body) and where a false one goes on.
+ @derive(Copy)
+@@ -624,6 +624,7 @@ pub fn pat_close_guards(env: Env, mut s: State, first: u64, origin: std.meta.Exp
+             s.b.span = span
+             s.b.end(blood.cfg.Term.Goto { to: m.block(g.entry) })?
+             s.b.at = Option.Some(m.block(tested))
++            s.b.span = .Some(g.at)
+             s.b.end(blood.cfg.Term.Branch { cond: m.temp(cond), yes: g.exits[k].yes, no: g.exits[k].no })?
+         }
+         // A guard no leaf reaches still ends: both ways go to a block nothing enters.
+@@ -633,7 +634,7 @@ pub fn pat_close_guards(env: Env, mut s: State, first: u64, origin: std.meta.Exp
+             (dead, dead)
+         }
+         s.b.at = Option.Some(tested)
+-        s.b.span = span
++        s.b.span = .Some(g.at)
+         s.b.end(blood.cfg.Term.Branch { cond, yes, no })?
+     }
+     s.b.at = saved
+diff --git a/compiler/check/pattern/guard.blood b/compiler/check/pattern/guard.blood
+index b8da7110..9ca704e6 100644
+--- a/compiler/check/pattern/guard.blood
++++ b/compiler/check/pattern/guard.blood
+@@ -105,7 +105,7 @@ pub fn pat_arm_guard(env: Env, mut s: State, r: Request, plan: PatPlan, e: std.m
+     let cond = v_value(env, mut s, g)?
+     s.b.scope_end([blood.Ordinal.of(v.binding.local.to_u64()) for v in views])?
+     let id = s.pat_guards.len().to_u32()
+-    s.pat_guards.push(PatGuard { entry, tested: s.b.at, cond })
++    s.pat_guards.push(PatGuard { entry, tested: s.b.at, cond, at: e.id.to_u32() })
+     s.b.at = Option.None
+     ArmGuard { id, views }
+ }
+diff --git a/compiler/lint/cxdump.blood b/compiler/lint/cxdump.blood
+new file mode 100644
+index 00000000..0f8fbeb3
+--- /dev/null
++++ b/compiler/lint/cxdump.blood
+@@ -0,0 +1,97 @@
++/// One line per checked definition: its expressions that bear on control flow, and every
++/// control-flow graph the checker built for it. Never shipped; it feeds clot's `evidence/cfg.py`.
++namespace blood.lint;
++
++/// A whole local or temp by name; any part of one as `P`, which nothing tracks.
++priv fn cx_place(g: blood.cfg.Cfg, id: blood.cfg.PlaceId) -> str {
++    let p = blood.at(g.places, id)
++    if p.steps.len() > 0 { return "P" }
++    match p.root { .Local { local } => "L${blood.Ordinal.index(local)}", .Temp { temp } => "T${blood.Ordinal.index(temp)}", .Arena { .. } => "P" }
++}
++
++priv fn cx_ops(g: blood.cfg.Cfg, b: blood.cfg.Block, mut out: std.bytes.Bytes) {
++    let real: u64 = 0
++    for id in b.ops {
++        match g.op(id) {
++            .Pure { dst, scalar: .Lit { bits }, .. } => out.push_str("${blood.Ordinal.index(dst)}=$bits,")
++            .Pure { dst, scalar: .Unary { op: .Not }, args, .. } => if args.len() == 1 && args[0] is .Temp { temp } { out.push_str("${blood.Ordinal.index(dst)}=!${blood.Ordinal.index(temp)},") }
++            .Fill { dst, src } => out.push_str("${cx_place(g, dst)}=${blood.Ordinal.index(src)}t,")
++            .Read { dst, site } => out.push_str("${blood.Ordinal.index(dst)}=${cx_place(g, blood.at(g.uses, site).place)},")
++            .Call { .. } | .Intrinsic { .. } | .Make { .. } | .Closure { .. } | .Assert { .. } => real += 1
++            _ => ()
++        }
++    }
++    out.push_str("#$real")
++}
++
++priv fn cx_graph(g: blood.cfg.Cfg, table: blood.cfg.Cfg, mut out: std.bytes.Bytes) {
++    out.push_str("G<")
++    for b in g.blocks.rows {
++        for id in b.ops {
++            let .Closure { closure, .. } = g.op(id) else { continue }
++            if blood.at(table.closures, closure).inline is .Some(meta) { for stub in meta.stubs { out.push_str("${blood.Ordinal.index(stub.to)} ") } }
++        }
++    }
++    out.push_str(">[")
++    for b in g.blocks.rows {
++        out.push_str(match b.term { .Goto => "g", .Branch => "b", .Switch => "s", .Fallible => "f", .Return => "r", .Raise => "x", .Unreachable => "u", .Trap => "t", .Open => "o", .Nonlocal => "n", .Interrupt => "i" })
++        if b.term_span is .Some(sp) { out.push_str("$sp") }
++        out.push_str("(")
++        for p in b.params { out.push_str("${blood.Ordinal.index(p.temp)} ") }
++        out.push_str(";")
++        cx_ops(g, b, mut out)
++        out.push_str(";")
++        if b.term is .Branch { cond, .. } { out.push_str("${blood.Ordinal.index(cond)}") }
++        out.push_str(";")
++        for t in blood.cfg.term_targets(b.term) { out.push_str("${blood.Ordinal.index(t)} ") }
++        out.push_str(";")
++        for e in b.edge_args { out.push_str("${e.edge}:"); for a in e.args { out.push_str("${blood.Ordinal.index(a)} ") } }
++        out.push_str(")")
++    }
++    out.push_str("]")
++    for c in g.closures.rows { cx_graph(c.body, if c.body.closures.rows.is_empty() { table } else { c.body }, mut out) }
++}
++
++/// Every expression of a `requires` or `ensures`: it speaks about the call and is no part of the body.
++priv fn cx_contracts(d: blood.Def) -> Set<u64> {
++    let todo: Vec<u64> = []
++    match d.kind {
++        .Fn { func } => for e in func.pre { todo.push(e.id) }
++        .Impl { ops, .. } | .Layer { ops, .. } => for op in ops { for e in op.func.pre { todo.push(e.id) } }
++        _ => ()
++    }
++    match d.kind {
++        .Fn { func } => for e in func.post { todo.push(e.id) }
++        .Impl { ops, .. } | .Layer { ops, .. } => for op in ops { for e in op.func.post { todo.push(e.id) } }
++        _ => ()
++    }
++    let seen: Set<u64> = Set.new()
++    while todo.len() > 0 {
++        let e = todo.pop() ?? break
++        if seen.insert(e) { for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) } }
++    }
++    seen
++}
++
++pub fn cx_dump(s: LintSubject, checked: blood.Checked) -> str {
++    let out = std.bytes.Bytes.new()
++    out.push_str("CXD\t${if s.def.kind.owns_callable_bodies() { "" } else { "-" }}${s.path}\t${s.label()}\t")
++    let contracts = cx_contracts(s.def)
++    for i in 0..s.def.exprs.len() {
++        if contracts.contains(i) { out.push_str("contract#$i "); continue }
++        let k = match s.def.exprs[i] {
++            .Is { .. } => "is", .Match { .. } => "match", .Try { .. } => "try", .For { .. } => "for", .If { .. } => "if", .TailLoop { .. } => "loop"
++            .Propagate { .. } => "q", .FailValue { on_fail: .Default { .. }, .. } => "dflt"
++            .Call { .. } => "call", .Binary { op: .And | .Or, .. } => "logic", .Binary { op: .Lt | .Le | .Gt | .Ge | .Eq | .Ne, .. } => "cmp", .FailValue { .. } => "try1"
++            .Destructure { else_body: .Some(other), .. } => if s.def.exprs[other.id] is .Assert { .. } { "letassert" } else { "letelse" }
++            .WithTimeout { .. } => "timeout", .Race { .. } => "race", .All { .. } => "all"
++            .Fork { .. } => "fork", .Scope { .. } => "scope", .Defer { .. } => "defer", .Errdefer { .. } => "errdefer", .Assert { .. } => "assert", .List { clause: .Some(_), .. } => "clause", .Quote { .. } => "quote"
++            _ => continue
++        }
++        out.push_str("$k#$i ")
++    }
++    out.push_str("\t")
++    cx_graph(checked.cfg, checked.cfg, mut out)
++    for op in checked.ops { out.push_str("|"); cx_graph(op, op, mut out) }
++    out.to_str() ?? ""
++}
+diff --git a/compiler/lint/rules.blood b/compiler/lint/rules.blood
+index 39523bb7..20159fce 100644
+--- a/compiler/lint/rules.blood
++++ b/compiler/lint/rules.blood
+@@ -257,6 +257,7 @@ priv fn check_cfg_copies_root(
+ priv fn lint_core(subject: LintSubject, cfg: LintConfig, intrinsic_only: bool) -> (LintReport, bool, bool) {
+     let out = LintReport.empty()
+     let allowed_mask = cfg_allowed_mask(cfg)
++    if subject.checked is .Some(cx) { let _ = dbg(cx_dump(subject, cx)) }
+     let has_copy_rules = rule_mask_any_enabled(COPY_RULES_MASK, allowed_mask)
+     let has_body_rules = rule_mask_any_enabled(BODY_RULES_MASK, allowed_mask)
+ 

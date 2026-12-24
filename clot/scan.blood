@@ -12,20 +12,19 @@ pub struct File { pub path: str, pub source: str = "", pub functions: Vec<Functi
 pub fn functions(source: str, tree: blood.Surface) -> Vec<Function> {
     let out: Vec<Function> = []
     for item in tree.items {
-        push_function(mut out, tree, item, item.ns)
+        push_function(mut out, tree, item, blood.surface_binding(tree, item))
         let owner = owner_name(source, tree, item)
-        for id in members(item) { push_function(mut out, tree, tree.members[id.index()], owner) }
+        for id in members(item) {
+            let member = tree.members[id.index()]
+            push_function(mut out, tree, member, "$owner.${member.name}")
+        }
     }
     out
 }
 
-priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, owner: str) {
-    let (name, body) = match item.kind {
-        .Fn { body, .. } => ("$owner.${item.name}", body)
-        .Test { body, .. } => ("$owner.\"${item.name}\"", body)
-        _ => return
-    }
-    out.push(Function { name, span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
+priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, name: str) {
+    let body = match item.kind { .Fn { body, .. } | .Test { body, .. } => body, _ => return }
+    out.push(Function { name: name.clone(), span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
 }
 
 priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
@@ -36,16 +35,24 @@ priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
 }
 
 priv fn owner_name(source: str, tree: blood.Surface, item: blood.SurfaceItem) -> str {
-    let .Impl { trait_ty, for_ty, .. } = item.kind else { return "${item.ns}.${item.name}" }
+    let .Impl { trait_ty, for_ty, .. } = item.kind else { return blood.surface_binding(tree, item) }
     let (of, on) = (tree.types[trait_ty.index()].span, tree.types[for_ty.index()].span)
     "${item.ns}.${source[of.lo.to_u64()..of.hi.to_u64()]}_for_${source[on.lo.to_u64()..on.hi.to_u64()]}"
 }
 
-/// Scores one file, keeping why when it cannot be read or parsed.
-pub fn scan_file(path: str) -> File needs { std.sys.Fs } {
+/// Scores each file, keeping why when one cannot be read or parsed. The files share the parser's
+/// buffers, so a run of them costs far less than parsing each alone.
+pub fn scan_files(paths: [str]) -> Vec<File> needs { std.sys.Fs } {
+    let scratch = blood.ParseScratch { keep_doc_text: false }
+    [scan_file(path, mut scratch) for path in paths]
+}
+
+priv fn scan_file(path: str, mut scratch: blood.ParseScratch) -> File needs { std.sys.Fs } {
     try {
         let source = std.sys.Fs.read_text(path)?
-        let functions = functions(source, blood.parse(source)?)
+        let tree = blood.parse_scoped_with_scratch(source, "", mut scratch)?
+        let functions = functions(source, tree)
+        blood.parse_scratch_recycle(mut scratch, move tree)
         File { path: path.clone(), source, functions }
     } catch {
         blood.Rejected { diags } => File { path: path.clone(), problem: .Some(refusal(diags)) }

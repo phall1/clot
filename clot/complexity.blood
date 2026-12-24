@@ -6,7 +6,7 @@ namespace clot
 
 /// A construct that chooses where control goes next.
 @derive(Eq, Copy, Show)
-pub enum Choice { If, While, For, Filter, Arm, Guard, LetElse, And, Or, Default, Propagate, Caught, Catch }
+pub enum Choice { If, While, For, Filter, Arm, Guard, LetElse, And, Or, Default, Propagate, Try, Timeout, Caught, Catch, Racer }
 
 /// One way control can go besides the first. The token that adds it is the first [[Choice.word]] in
 /// `within`; a choice with no word of its own is the whole region.
@@ -23,7 +23,9 @@ pub fn Choice.word(c: Choice) -> Option<str> {
         .Or => .Some("||")
         .Default => .Some("??")
         .Propagate => .Some("?")
-        .Arm | .Caught | .Catch => .None
+        .Try => .Some("try")
+        .Timeout => .Some("with_timeout")
+        .Arm | .Caught | .Catch | .Racer => .None
     }
 }
 
@@ -92,14 +94,72 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
         .Binary { op: .Or, lhs, rhs } => out.push(between(tree, .Or, lhs, rhs))
         .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
         .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
+        .TryResult { operand } if !(tree.exprs[operand.index()].kind is .Block { .. }) => out.push(gap(tree, .Try, e.span.lo, operand))
+        .WithTimeout { duration, .. } => out.push(gap(tree, .Timeout, e.span.lo, duration))
+        .Race { arms, .. } => for arm in arms[1..] { out.push(Decision { choice: .Racer, within: tree.exprs[arm.index()].span }) }
         _ => ()
     }
 }
 
-/// `arms[free..]` each add a way out, and so does every guard, whose failure tries the next arm.
+/// Each arm from `free` on is a way out, unless a guarded arm above matches all it does: then the
+/// one way to it is that guard failing, and every guard counts on its own.
 priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, free: u64) {
-    for arm in arms { if arm.guard is .Some(cond) { out.push(gap(tree, .Guard, tree.pats[arm.pat.index()].span.hi, cond)) } }
-    for i in free..arms.len() { out.push(Decision { choice, within: tree.pats[arms[i].pat.index()].span }) }
+    let guarded: Vec<blood.SurfacePatId> = []
+    for i in 0..arms.len() {
+        let pat = arms[i].pat
+        if i >= free && !covered(tree, guarded, pat) { out.push(Decision { choice, within: tree.pats[pat.index()].span }) }
+        if arms[i].guard is .Some(cond) {
+            out.push(gap(tree, .Guard, tree.pats[pat.index()].span.hi, cond))
+            guarded.push(pat)
+        }
+    }
+}
+
+priv fn covered(tree: blood.Surface, by: [blood.SurfacePatId], pat: blood.SurfacePatId) -> bool {
+    if tree.pats[pat.index()].kind is .Or { alts } {
+        return for alt in alts { if !covered(tree, by, alt) { break false } } else { true }
+    }
+    for wide in by { if covers(tree, wide, pat) { break true } } else { false }
+}
+
+/// Whether `wide` matches all that `pat` does, as far as the two are written: one variant may be
+/// spelled `.Some` and `Option.Some`, so only its last word is compared.
+priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pat: blood.SurfacePatId) -> bool {
+    if matches_anything(tree, wide) { return true }
+    match (tree.pats[wide.index()].kind, tree.pats[pat.index()].kind) {
+        (.Or { alts }, _) => covered(tree, alts, pat)
+        (.Name { path: a }, .Name { path: b }) => a == b
+        (.Lit { spelling: a }, .Lit { spelling: b }) => a == b
+        (.Tuple { items: a }, .Tuple { items: b }) => covers_each(tree, a, b)
+        (.Variant { path: a, fields: wides, .. }, .Variant { path: b, fields, .. }) => last_word(a) == last_word(b) && covers_fields(tree, wides, fields)
+        _ => false
+    }
+}
+
+priv fn covers_each(tree: blood.Surface, wides: [blood.SurfacePatId], pats: [blood.SurfacePatId]) -> bool {
+    for i in 0..wides.len() { if !covers(tree, wides[i], pats[i]) { break false } } else { true }
+}
+
+priv fn covers_fields(tree: blood.Surface, wides: [blood.SurfacePatField], fields: [blood.SurfacePatField]) -> bool {
+    for wide in wides { if !covers_field(tree, wide, fields) { break false } } else { true }
+}
+
+priv fn covers_field(tree: blood.Surface, wide: blood.SurfacePatField, fields: [blood.SurfacePatField]) -> bool {
+    for field in fields { if field.name == wide.name { break covers(tree, wide.pat, field.pat) } } else { matches_anything(tree, wide.pat) }
+}
+
+/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
+priv fn matches_anything(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
+    match tree.pats[pat.index()].kind {
+        .Wildcard => true
+        .Name { path } => !path.contains(".") && !(path.byte(0) >= 'A' && path.byte(0) <= 'Z')
+        _ => false
+    }
+}
+
+priv fn last_word(path: str) -> str {
+    let after = try { std.text.rsplit_once(path, ".")?.after } catch { NotFound { .. } => path }
+    after.clone()
 }
 
 /// `f()?` ends at its `?`. A call written `f() catch { .. }` parses to the same node with no `?`

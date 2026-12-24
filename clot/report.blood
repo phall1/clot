@@ -20,7 +20,7 @@ priv fn all_functions(files: [File]) -> Vec<(u64, u64)> {
     out
 }
 
-priv const CHOICES: [Choice; 13] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Catch, .Caught, .Guard, .Filter]
+priv const CHOICES: [Choice; 16] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
 
 priv fn Choice.count_text(c: Choice, n: u64) -> str {
     let noun = match c {
@@ -29,7 +29,8 @@ priv fn Choice.count_text(c: Choice, n: u64) -> str {
         .Caught => "caught call"
         .Guard => "guard"
         .Filter => "filter"
-        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate => return "$n `${c.word() ?? ""}`"
+        .Racer => "race arm"
+        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
     }
     if n == 1 { "1 $noun" } else { "$n ${noun}s" }
 }
