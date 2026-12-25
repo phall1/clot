@@ -1,17 +1,21 @@
 CPU(s): 16
 Model name: Intel(R) Xeon(R) CPU @ 2.20GHz
 Core(s) per socket: 8
-clot, --release
+clot, --release, on a busy machine, with FIRST='sudo chrt -f 20'
 3967376 200509402
-0.85s wall, 10.28s user, 0.75s system
-0.87s wall, 10.27s user, 0.78s system
-0.85s wall, 10.28s user, 0.74s system
-0.90s wall, 10.47s user, 0.75s system
-0.88s wall, 10.41s user, 0.79s system
-0.89s wall, 10.34s user, 0.78s system
-0.85s wall, 10.26s user, 0.78s system
-0.87s wall, 10.30s user, 0.78s system
-0.90s wall, 10.45s user, 0.74s system
-0.90s wall, 10.39s user, 0.78s system
+0.93s wall, 10.49s user, 0.84s system
+0.92s wall, 10.54s user, 0.78s system
+0.92s wall, 10.49s user, 0.81s system
+0.91s wall, 10.45s user, 0.78s system
+0.91s wall, 10.42s user, 0.80s system
+0.92s wall, 10.45s user, 0.76s system
+0.92s wall, 10.51s user, 0.82s system
+0.92s wall, 10.52s user, 0.78s system
+0.93s wall, 10.46s user, 0.80s system
+0.91s wall, 10.46s user, 0.82s system
+files not in memory: 1.26s wall, 10.50s user, 1.17s system
+files not in memory: 1.28s wall, 10.45s user, 1.23s system
+files not in memory: 1.29s wall, 10.63s user, 1.27s system
+the same files, only read: 1.14s wall, 0.39s user, 0.97s system
   484 26645 compiler/lint/types.blood
-100 runs: 0.29s wall, 0.15s user, 0.14s system
+100 runs: 0.37s wall, 0.19s user, 0.18s system

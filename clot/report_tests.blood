@@ -34,3 +34,9 @@ test "a function is found by its full name or its last parts" {
     assert f[0].is_named("a.B.c") && f[0].is_named("c") && f[0].is_named("B.c")
     assert !f[0].is_named("a.B") && !f[0].is_named(".c")
 }
+
+test "naming functions leaves the rest out and gives back the names nobody has" {
+    let files: Vec<File> = [scanned("fn a() {}\nfn b() {}\nfn a.c() {}")?]
+    assert keep_named(mut files, ["b", "c", "d"]) == ["d"]
+    assert [f.name.clone() for f in files[0].functions] == ["b", "a.c"]
+}

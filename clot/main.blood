@@ -3,8 +3,7 @@ namespace clot
 
 pub const VERSION: str = "clot 0.1.0"
 
-/// Cyclomatic complexity for Blood. Name files or directories to rank what they hold, or a
-/// function to see what its score is made of.
+/// Cyclomatic complexity for Blood. A path ranks what it holds; a function's name explains its score.
 @derive(cli.Command)
 priv struct Cli {
     @cli.Command(value_name: "N", help: "list every function above N, and exit 1 if there is one") priv max: Option<u64>
@@ -41,39 +40,37 @@ pub fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } fai
 /// Whether `query` names `f`: its full name, or its last dotted parts.
 pub fn Function.is_named(f: Function, query: str) -> bool { f.name == query || f.name.ends_with(".$query") }
 
-priv struct Output { priv text: str, priv code: u8 }
-
-priv fn explain(files: [File], names: [str]) -> Output {
-    let out = Output { text: "", code: 0 }
-    for name in names {
-        let found = false
-        for file in files {
-            for f in file.functions { if f.is_named(name) { found = true; out.text.push(render_explained(file, f)) } }
-        }
-        if !found { out.text.push("no path or function is named `$name`\n"); out.code = 2 }
+/// Leaves only the functions that `names` asks for, and gives the names that no function has.
+priv fn keep_named(mut files: Vec<File>, names: [str]) -> Vec<str> {
+    for file in mut files {
+        file.functions.retain { f => for name in names { if f.is_named(name) { break true } } else { false } }
     }
-    out
+    let missing = names.to_vec()
+    for file in files { for f in file.functions { missing.retain { name => !f.is_named(name) } } }
+    missing
 }
 
-priv fn list(files: [File], opts: Cli) -> Output needs { std.tasks.Tasks } {
+priv fn render(files: [File], opts: Cli, by_name: bool) -> (str, bool) needs { std.tasks.Tasks } {
     let ranked = rank(files)
     let total = ranked.len()
     let max = opts.max ?? 0
     let over = ranked.view_of().partition_point { r => r.complexity > max }
-    ranked.truncate(if opts.max is .Some(_) { over } else { SHOWN })
-    let text = if opts.json { render_json(files, max) } else { render_ranking(files, ranked, total) }
-    Output { text, code: if opts.max is .Some(_) && over > 0 { 1 } else { 0 } }
+    if opts.max is .Some(_) { ranked.truncate(over) } else if !by_name { ranked.truncate(SHOWN) }
+    let text = if opts.json { render_json(files, max) } else if by_name { render_each(files, ranked) } else { render_ranking(files, ranked, total) }
+    (text, opts.max is .Some(_) && over > 0)
 }
 
 priv fn run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let targets = Targets.of(opts.targets)?
     let files = scan(targets.paths)?
-    let out = if targets.names.is_empty() { list(files, opts) } else { explain(files, targets.names) }
-    std.sys.Stdio.write_out(out.text)?
-    for f in files {
-        if f.problem is .Some(message) { std.sys.Stdio.eprintln("clot: ${f.path}: $message"); out.code = 2 }
+    let problems = ["${f.path}: $message" for f in files if f.problem is .Some(message)]
+    if !targets.names.is_empty() {
+        for name in keep_named(mut files, targets.names) { problems.push("no path or function is named `$name`") }
     }
-    out.code
+    let (text, over) = render(files, opts, !targets.names.is_empty())
+    std.sys.Stdio.write_out(text)?
+    for p in problems { std.sys.Stdio.eprintln("clot: $p") }
+    if !problems.is_empty() { 2 } else if over { 1 } else { 0 }
 }
 
 pub fn main() -> u8 {

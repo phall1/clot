@@ -96,3 +96,4 @@ fn each(v: Vec<u64>, body: |u64| -> () fails E) fails E { for x in v { body(x)? 
 pub fn closure_fails(v: Vec<u64>) -> u64 { try { each(v) { x => if one(x)? > 1 { fail Late {} } }?; 1 } catch { E1.Bad => 4, _ => 5 } }
 pub fn if_false(n: u64) -> u64 { let s = n; if false { s += 1 }; while true { s += 1; if s > 9 { break } }; if true { s } else { n } }
 pub fn guard_struct(n: u64) -> u64 { match (try one(n)) { .Ok(v) => v, .Err(E1.Bad) if n > 3 => 1, .Err(_) => 2 } }
+pub fn guard_every(a: Option<u64>, b: bool) -> u64 { match a { .Some(x) if x > 3 => 1, .None if b => 2, _ => 0 } }

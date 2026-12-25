@@ -24,7 +24,8 @@ Three things are not ways out:
 
 ## What counts
 
-"The first" is the way that needs no choice: the one you would keep if you deleted the construct.
+"The first" is the way that is left when every other has been turned down: the last arm, the code
+after an `if`, the value of a call that worked.
 
 | Source | Adds | Token | Name in JSON |
 |---|---|---|---|
@@ -32,7 +33,7 @@ Three things are not ways out:
 | `while` | 1 | `while` | `Choice.While` |
 | `for`, as a statement or in `[x for x in xs]` | 1 | `for` | `Choice.For` |
 | the `if` of a comprehension | 1 | `if` | `Choice.Filter` |
-| `match` | 1 for each arm after the first ([exception](#arms-behind-a-guard)) | the arm's pattern | `Choice.Arm` |
+| `match` | 1 for each arm before the last ([exception](#arms-behind-a-guard)) | the arm's pattern | `Choice.Arm` |
 | a guard, `pattern if condition =>`, in `match` or `catch` | 1 | `if` | `Choice.Guard` |
 | `let pattern = value else { .. }` | 1 | `else` | `Choice.LetElse` |
 | `a && b` | 1 | `&&` | `Choice.And` |
@@ -41,7 +42,7 @@ Three things are not ways out:
 | `f()?` | 1 | `?` | `Choice.Propagate` |
 | `f() catch { .. }`, with no `?` | 1 for the call, then its arms | the call | `Choice.Caught` |
 | `try f()`, on anything but a block | 1 | `try` | `Choice.Try` |
-| `try { .. } catch { .. }` | 1 for each arm after the first; if an arm is `_ => ?`, 1 for each other arm | the arm's pattern | `Choice.Catch` |
+| `try { .. } catch { .. }` | 1 for each arm before the last ([exception](#arms-behind-a-guard)); if the last is `_ => ?`, 1 for each other arm | the arm's pattern | `Choice.Catch` |
 | `with_timeout(d) { .. }` | 1 | `with_timeout` | `Choice.Timeout` |
 | `race { a, b, .. }`, `race_ok { .. }` | 1 for each arm after the first | the arm | `Choice.Racer` |
 
@@ -80,23 +81,41 @@ match n {
 }
 ```
 
-There are three ways through this, so it scores 3: one for each `if`. The arms add nothing, because
-the only way to the second arm is the first guard failing, and that guard is counted.
+There are three ways through this, so it scores 3: one for each guard. The patterns add nothing,
+because each of them matches every `n`.
 
-So an arm adds nothing when a guarded arm above it **covers** its pattern. An arm `A | B` is covered
-when `A` and `B` each are, by one guarded arm or by two. Pattern `w` covers pattern `p` when:
+The rule: **an arm adds 1 when two values that every arm above treated alike part at it.** In a
+`match` with no guard that is every arm but the last. With a guard, work it out like this:
 
-- `w` is `_` or a plain name. A name with a dot, or one that starts with a capital letter, is a
-  constant or a variant, and is not plain.
-- `w` is `A | B`, and `A` or `B` covers `p`. If `p` is an alternation too, each of its parts must be covered.
+1. List the values. Each pattern an arm writes stands for one, and `A | B` is two. If an arm is plain,
+   or the last is `_ => ?`, add one value that no arm names. A pattern is **plain** when it is `_` or a
+   name with no dot and no capital first letter.
+2. Put all of them in one group.
+3. Take the arms in order. Split each group into the values the arm's pattern takes and the rest.
+   If that leaves some group with values on both sides, the arm adds 1. Values taken by an arm with
+   a guard stay, as a group of their own, since the guard may fail. Values taken without one are gone.
+
+Pattern `w` takes the value that pattern `p` stands for when:
+
+- `w` is plain;
+- `p` is `A | B` and `w` takes both, or `w` is `A | B` and either takes `p`;
 - both are the same name, or the same literal as written;
-- both are tuples, and each item of `w` covers the item of `p` in its place;
-- both are the same variant or struct, by the last word of the path, and each field that `w` names
-  covers that field of `p`. A field that `p` leaves out counts as `_`.
+- both are tuples, and each item of `w` takes the item of `p` in its place;
+- both name the same variant or struct, and each field that `w` writes takes that field of `p`. For a
+  field that `p` leaves out, `w`'s must be sure to match. Two paths name the same variant when they are
+  equal or one ends with the other at a dot: `.Io`, `E.Io` and `os.E.Io`, but not `E.Io` and `F.Io`;
+- `w` is sure to match, whatever `p` is.
 
-Nothing else covers, so an arm can count where the checker, which knows the types, sees no way of its
-own. After `.Some(x) if a =>` and `.None if b =>`, only a failed guard reaches `_`, yet `_` counts,
-because the source does not say that an `Option` has no third variant. `10` after `0xA if a` counts too.
+A pattern is **sure to match** when it is plain, a tuple of patterns that are, or a struct written
+`Name { .. }` whose fields all are. `Name` is a struct, not a variant, when its path has no dot or
+the word before its last starts with a small letter: `os.Errno { code }`, not `E.Io { code }`.
+
+The value that no arm names is taken by a pattern that is sure to match. In a `catch` only a plain
+one takes it, since there a struct names one error among several.
+
+This compares patterns as they are written. It cannot see that `0xA` and `10` are one value, or that a
+constant equals another, so `0xA if a => .., 10 => ..` scores 1 more than its graph. No such match was
+found in the code that was checked.
 
 ## Which functions
 
@@ -145,6 +164,7 @@ order, and decisions in source order. A file that cannot be read or parsed is in
 
 ## Thresholds
 
-There is no built-in limit. The `blood lint` rule reports above **50**: 1 in 73 functions of Blood
-v0.0.22, and the point past which functions are fixed more often than others of their size.
+`clot` has no built-in limit. The `blood lint` rule reports above **50**. In Blood v0.0.22 that is 1
+in 73 functions, and those functions took 1 in 10 of the small fixes that followed. No score marks
+the point where code turns bad: the share of functions that get fixed climbs steadily all the way up.
 [FINDINGS.md](FINDINGS.md) has the data.
