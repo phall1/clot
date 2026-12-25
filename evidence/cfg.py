@@ -38,15 +38,22 @@ class Block:
         self.source = kinds.get(site)
         self.forwards = kind == "g" and self.real == 0
         self.binds = self.forwards and all(name[0] != "T" for name, _ in self.facts)
-        self.tests_value = self.source in GIVES_VALUE and any(name == cond and fact[0] == "T" for name, fact in self.facts)
+        given = dict(self.facts)
+        self.copies = {name for name, fact in self.facts if name[0] == "T" and given.get(fact.rstrip("t"), "")[:1] == "T"}
+        tested = given.get(cond, "")
+        tested = given.get(tested[1:], "") if tested[:1] == "!" else tested
+        self.literal = any(name == cond and fact.isdigit() for name, fact in self.facts)  # `while true`
+        self.tests_value = self.source in GIVES_VALUE and tested[:1] == "T"
         self.stops = kind in "tu" and self.real == 0 and not self.facts
 
     def run(self, known):
         """The constants held after this block, by temporary, given those before it."""
         known = dict(known)
         for name, fact in self.facts:
-            if name[0] in "LP" or fact[0] in "LP":
-                known[name] = None  # a place the source wrote and tests again is a second decision
+            if name[0] in "LP" or fact[0] in "LP" or name in self.copies:
+                # A place the source wrote and tests again, or a value one arm of several gives, is
+                # tested by a second decision.
+                known[name] = None
             elif fact.startswith("!"):
                 known[name] = {"0": "1", "1": "0"}.get(known.get(fact[1:]))
             else:
@@ -65,7 +72,7 @@ def thread(blocks, source, edge):
             logic = True
         known = b.run(known)
         asserts = any(blocks[t].stops for t in b.targets)
-        if logic and b.kind == "b" and not b.tests_value and not asserts and known.get(b.cond) is not None:
+        if logic and b.kind == "b" and not (b.tests_value or b.literal or asserts) and known.get(b.cond) is not None:
             first = at = b.targets[known[b.cond] == "0"]
         elif b.forwards:
             at = b.targets[0]
@@ -87,12 +94,12 @@ def catches(blocks, live, under):
     checker knows some failures' types and sends them straight to their arm, or copies an arm for
     each type; written down, they all meet at the `catch`. `under` is the `try` around each call."""
     arms = collections.defaultdict(set)
-    after_guard, todo = set(), [t for b in live if blocks[b].kind == "b" and (blocks[b].source != "try" or blocks[b].tests_value) for t in blocks[b].targets]
+    after_guard, todo = set(), [t for b in blocks if b.kind == "b" and (b.source != "try" or b.tests_value) for t in b.targets]
     while todo:
         b = todo.pop()
         if b not in after_guard:
             after_guard.add(b)
-            todo += [t for t in blocks[b].targets if blocks[b].binds and blocks[t].site == blocks[b].site]
+            todo += [t for t in blocks[b].targets if blocks[b].binds and blocks[t].binds and blocks[t].site == blocks[b].site]
     here = {blocks[b].site for b in live if blocks[b].source == "try"}
     for i in live - after_guard:
         b = blocks[i]
@@ -156,8 +163,14 @@ def decisions(blocks, under, stubs):
         matches[site].append({lands(blocks, w) for w in ways})
         if blocks[b].source != "match":  # the checker copies arms and guards; `joined` sees through it
             out[site] = max(out[site], len(ways) - 1)
+    after_copies = {}
     for site, choices in matches.items():
-        out[site] = max(out[site], joined(choices))
+        more = joined(choices) - out[site]
+        if more > 0:
+            # A guard copied for `A | B` fails to a different arm from each copy. That is one choice,
+            # however many conditions the guard has.
+            after_copies[str(set.union(*choices) - set.intersection(*choices)) if out[site] else site] = more
+    out.update(after_copies)
     return out
 
 
@@ -246,8 +259,10 @@ def main():
             continue
         found = [decisions(blocks, under, stubs) for blocks, stubs in graphs(text, kinds)]
         layers += sum(hidden(blocks) for blocks, _ in graphs(text, kinds))
-        got, said = sum(sum(d.values()) for d in found), sum(f["complexity"] - 1 for f in hits)
-        results[got - said].append((file, name, said, got, nodes, [dict(d) for d in found], text))
+        # A closure in a `defer` is copied with it, whole graph and all.
+        sites = {site: max(d[site] for d in found) for site in set().union(*found)}
+        got, said = sum(sites.values()), sum(f["complexity"] - 1 for f in hits)
+        results[got - said].append((file, name, said, got, nodes, sites, text))
     print(f"{len(results[0])} definitions equal, {sum(map(len, results.values())) - len(results[0])} differ")
     print(f"{layers} `provide`s hold a layer that can fail to start, which no score shows")
     for why, n in skipped.most_common():

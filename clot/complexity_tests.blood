@@ -73,6 +73,12 @@ test "an arm adds nothing when guards above it leave no choice" {
     assert score("match a { .B if x => b, .B | .C => c, _ => d }")? == 4
     assert score("match a { X.B if x => b, Option.B => c, _ => d }")? == 4
     assert score("match a { a.X.B if x => b, X.B => c, _ => d }")? == 3
+    assert score("match a { .Ok(x) => b, .Err(os.Errno { code }) if x => c, .Err(_) => d }")? == 3
+    assert score("match a { .Ok(x) => b, .Err(E.Io { code }) if x => c, .Err(_) => d }")? == 4
+    assert score("match a { (x, y) if x => b, _ => d }")? == 2
+    assert score("try { a()? } catch { os.Errno { code } if x => c, _ => d }")? == 4
+    assert score("match a { Some(x) if x => b, _ => d }")? == 3
+    assert score("match a { os.LOW if x => b, os.HIGH => c, _ => d }")? == 4
     assert score("match a { MAX if x => b, MAX => c, _ => d }")? == 3
     assert score("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }")? == 4
 }
@@ -189,13 +195,24 @@ priv fn Draft.statement(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) ->
             let end = d.nodes
             d.nodes += 1
             d.say("match a {")
-            for i in 0..t.pick(4) {
-                d.say("\n.V$i =>")
-                let last = d.block(mut t, from, depth - 1)
+            // Where control stands with `.V0`, `.V1` and `.V2`: not told apart yet, past a guard that failed, or gone.
+            let held: Vec<Option<u64>> = [.Some(from), .Some(from), .Some(from)]
+            for _ in 0..t.pick(6) {
+                let v = t.pick(3)
+                let .Some(at) = held[v] else { continue }
+                d.say("\n.V$v")
+                let guarded = t.pick(2) == 0
+                if guarded { d.say(" if") }
+                let (yes, no) = if guarded { d.condition(mut t, if at == from { d.after(at) } else { at }, 1) } else { (at, at) }
+                held[v] = if guarded { .Some(d.after(no)) } else { .None }
+                d.say(" =>")
+                let last = d.block(mut t, yes, depth - 1)
                 d.edges.push((last, end))
             }
             d.say("\n_ =>")
-            let last = d.block(mut t, from, depth - 1)
+            let rest = d.after(from)
+            for at in held { if at is .Some(node) && node != from { d.edges.push((node, rest)) } }
+            let last = d.block(mut t, rest, depth - 1)
             d.edges.push((last, end))
             d.say(" }")
             end

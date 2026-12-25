@@ -152,8 +152,8 @@ priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, a
         let rest: Vec<Vec<Option<blood.SurfacePatId>>> = []
         let parts = false
         for values in alike {
-            let taken = [v for v in values if takes(tree, arm.pat, v)]
-            let left = [v for v in values if !takes(tree, arm.pat, v)]
+            let taken = [v for v in values if takes(tree, choice, arm.pat, v)]
+            let left = [v for v in values if !takes(tree, choice, arm.pat, v)]
             if !taken.is_empty() && !left.is_empty() { parts = true }
             if !taken.is_empty() && arm.guard is .Some(_) { rest.push(taken) }
             if !left.is_empty() { rest.push(left) }
@@ -170,19 +170,21 @@ priv fn arm_values(tree: blood.Surface, arms: [blood.SurfaceArm], passes_on: boo
     for arm in arms {
         match tree.pats[arm.pat.index()].kind {
             .Or { alts } => for alt in alts { out.push(.Some(alt)) }
-            _ => out.push(if matches_anything(tree, arm.pat) { .None } else { .Some(arm.pat) })
+            _ => out.push(if is_plain(tree, arm.pat) { .None } else { .Some(arm.pat) })
         }
     }
     out
 }
 
-priv fn takes(tree: blood.Surface, pat: blood.SurfacePatId, value: Option<blood.SurfacePatId>) -> bool {
-    if value is .Some(v) { covers(tree, pat, v) } else { matches_anything(tree, pat) }
+/// Whether an arm's pattern matches `value`. In a `catch`, a struct names one error among several.
+priv fn takes(tree: blood.Surface, choice: Choice, pat: blood.SurfacePatId, value: Option<blood.SurfacePatId>) -> bool {
+    if value is .Some(v) { return covers(tree, pat, v) }
+    if choice is .Catch { is_plain(tree, pat) } else { matches_anything(tree, pat) }
 }
 
 /// Whether `wide` matches all that `pat` does, as far as the two are written.
 priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pat: blood.SurfacePatId) -> bool {
-    if matches_anything(tree, wide) { return true }
+    if is_plain(tree, wide) { return true }
     match (tree.pats[wide.index()].kind, tree.pats[pat.index()].kind) {
         (_, .Or { alts }) => for alt in alts { if !covers(tree, wide, alt) { break false } } else { true }
         (.Or { alts }, _) => for alt in alts { if covers(tree, alt, pat) { break true } } else { false }
@@ -190,7 +192,7 @@ priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pat: blood.Surface
         (.Lit { spelling: a }, .Lit { spelling: b }) => a == b
         (.Tuple { items: a }, .Tuple { items: b }) => covers_each(tree, a, b)
         (.Variant { path: a, fields: wides, .. }, .Variant { path: b, fields, .. }) => same_variant(a, b) && covers_fields(tree, wides, fields)
-        _ => false
+        _ => matches_anything(tree, wide)
     }
 }
 
@@ -206,14 +208,32 @@ priv fn covers_field(tree: blood.Surface, wide: blood.SurfacePatField, fields: [
     for field in fields { if field.name == wide.name { break covers(tree, wide.pat, field.pat) } } else { matches_anything(tree, wide.pat) }
 }
 
-/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
+/// Whether a pattern can never fail: `_`, a new name, or a tuple or struct of such patterns.
 priv fn matches_anything(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
     match tree.pats[pat.index()].kind {
+        .Tuple { items } => for item in items { if !matches_anything(tree, item) { break false } } else { true }
+        .Variant { path, fields, braced: true, .. } if names_struct(path) => for f in fields { if !matches_anything(tree, f.pat) { break false } } else { true }
+        _ => is_plain(tree, pat)
+    }
+}
+
+/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
+priv fn is_plain(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
+    match tree.pats[pat.index()].kind {
         .Wildcard => true
-        .Name { path } => !path.contains(".") && !(path.byte(0) >= 'A' && path.byte(0) <= 'Z')
+        .Name { path } => !path.contains(".") && !is_capital(path.byte(0))
         _ => false
     }
 }
+
+/// A struct is named after a namespace, in lower case; a variant after its type, or after nothing.
+priv fn names_struct(path: str) -> bool {
+    let (owner, word): (u64, u64) = (0, 0)
+    for i in 0..path.len() { if path.byte(i) == '.' { owner = word; word = i + 1 } }
+    word == 0 || word > 1 && !is_capital(path.byte(owner))
+}
+
+priv fn is_capital(c: u8) -> bool { c >= 'A' && c <= 'Z' }
 
 /// Whether two paths may name one variant, which can be spelled `.Some`, `Option.Some` or in full.
 priv fn same_variant(a: str, b: str) -> bool { a == b || ends_in(a, b) || ends_in(b, a) }

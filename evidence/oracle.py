@@ -98,12 +98,12 @@ def count(tokens, src=b""):
         n[kind] += weight
         if kind == "=>" and weight:
             arms[home].append(i)
-    for found in arms.values():
-        n["=>"] -= sure_arms(texts, [at for _, at in tokens], src, found)
+    for home, found in arms.items():
+        n["=>"] -= sure_arms(texts, [at for _, at in tokens], src, found, home[0] == b"catch")
     return n
 
 
-def sure_arms(texts, at, src, arrows):
+def sure_arms(texts, at, src, arrows, catch):
     """How many arms before the last choose nothing. Each pattern written stands for a value. An arm
     chooses when it takes one value and not another, both still here, that took the same arms so far."""
     arms = []
@@ -129,7 +129,8 @@ def sure_arms(texts, at, src, arrows):
     past = {i: () for i, _ in enumerate(values)}
     sure = 0
     for alts, guard in arms[:-1]:
-        took = {i: wide(alts, [v]) for i, v in enumerate(values) if i in past}
+        # In a `catch`, a struct names one error among several.
+        took = {i: ("any",) in alts if catch and v == ("any",) else wide(alts, [v]) for i, v in enumerate(values) if i in past}
         sure += len({(past[i], took[i]) for i in past}) == len(set(past.values()))
         past = {i: past[i] + (took[i],) for i in past if guard or not took[i]}
     return sure
@@ -166,7 +167,7 @@ def pattern(t, i):
                     fields[n], i = pattern(t, i)
                     n += 1
             i += 1
-            alts.append((head, fields))
+            alts.append((head, fields or {b"": [("any",)]}))  # `Late {}` names a struct, `LATE` a constant
         elif name and head not in (b"true", b"false"):
             alts.append(("any",))
         else:
@@ -179,15 +180,22 @@ def pattern(t, i):
 
 def wider(a, b):
     """Whether the alternative `a` matches all that `b` does."""
-    if a == ("any",):
-        return True
+    if a == ("any",) or b == ("any",):
+        return always(a)
     x, y = a[0], b[0]
-    if not isinstance(x, bytes) or not isinstance(y, bytes):
-        return False  # one of them is anything
     named = x[:1] != b'"' and any(p.endswith(b"." + q.removeprefix(b".")) for p, q in ((x, y), (y, x)))
     return (x == y or named) and all(
         wide(alts, b[1].get(k, [("any",)])) for k, alts in a[1].items()
     )
+
+
+def always(a):
+    """Whether an alternative cannot fail: a new name, or a tuple or struct of alternatives that cannot."""
+    if a == ("any",):
+        return True
+    owner = a[0].rpartition(b".")[0].rpartition(b".")[2]
+    struct = a[0] == b"" or re.fullmatch(rb"[a-zA-Z_][\w.]*", a[0]) and a[1] and 0 not in a[1] and (b"." not in a[0] or owner[:1].islower())
+    return bool(struct) and all(any(map(always, alts)) for alts in a[1].values())
 
 
 def walk(texts):
@@ -200,7 +208,7 @@ def walk(texts):
         prev = texts[i - 1] if i else b""
         after = texts[i + 1] if i + 1 < len(texts) else b""
         live = template[-1] == 0
-        home = stack[-1][2:] if stack else (-1,)
+        home = stack[-1][1:] if stack else (b"", -1)
         nesting = sum(owner in BLOCKS for _, owner, _ in stack)
         if t in OPEN:
             owner = b""
