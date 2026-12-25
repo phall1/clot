@@ -1,6 +1,7 @@
 /// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
-/// go besides the first at every point the body chooses. The checker refuses a call that can fail
-/// without a `?`, `??`, `try` or `catch` at the call, so the tree shows every such choice.
+/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
+/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
+/// another definition to see: a layer that fails to start, or `g` in `f(g())?`.
 namespace clot
 
 /// A construct that chooses where control goes next.
@@ -155,21 +156,28 @@ priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, a
     }
 }
 
-/// How many choices each arm makes: one for each group of values that every arm above treated alike and
-/// this one parts. Without guards, each arm but the last makes one; after a guard fails, an arm may be
-/// sure to match, or sure not to.
+/// How many choices each arm makes. Control looks for an arm at the start, and again below each guard that
+/// fails; from each of those places it can go to some of the arms, and each but the last is a choice.
+/// Without guards that is every arm but the last.
 priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
-    let alike: Vec<Vec<Vec<blood.SurfacePatId>>> = [arm_values(tree, choice, arms, passes_on)]
-    let out: Vec<u64> = []
-    for arm in arms {
-        let taken = [[v.clone() for v in values if takes(tree, choice, arm.pat, v)] for values in alike]
-        let left = [[v.clone() for v in values if !takes(tree, choice, arm.pat, v)] for values in alike]
-        out.push([i for i in 0..alike.len() if !taken[i].is_empty() && !left[i].is_empty()].len())
-        if arm.guard is .Some(_) { left.append_move(move taken) }
-        left.retain { values => !values.is_empty() }
-        alike = left
+    let values = arm_values(tree, choice, arms, passes_on)
+    let out: Vec<u64> = Vec.filled(arms.len(), 0)
+    push_ways(mut out, [next_arm(tree, choice, arms, 0, v) for v in values])
+    for i in 0..arms.len() {
+        if arms[i].guard is .Some(_) { push_ways(mut out, [next_arm(tree, choice, arms, i + 1, v) for v in values if takes(tree, choice, arms[i].pat, v)]) }
     }
     out
+}
+
+priv fn push_ways(mut out: Vec<u64>, ways: Vec<u64>) {
+    let last: u64 = 0
+    for way in ways { last = std.num.max(last, way) }
+    for i in 0..last { if ways.contains(i) { out[i] += 1 } }
+}
+
+/// The first arm from `start` on that takes `value`; past the end is the `_ => ?` that `arms` leaves out.
+priv fn next_arm(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], start: u64, value: [blood.SurfacePatId]) -> u64 {
+    for i in start..arms.len() { if takes(tree, choice, arms[i].pat, value) { break i } } else { arms.len() }
 }
 
 /// The values the arms can tell apart, each as the patterns that match it: one for every way the

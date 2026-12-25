@@ -108,3 +108,6 @@ pub fn guard_twice(n: u64, g: bool) -> u64 { match n { 1 | 2 if g => 1, 2 | 3 if
 pub fn guard_overlap(o: Option<E3>, g: bool) -> u64 { match o { .Some(.A) | .None if g => 1, .Some(.A | .B) => 2, _ => 3 } }
 pub fn guard_pair_second(e: E3, b: bool, g: bool) -> u64 { match (e, b) { (.A, true) => 1, (_, true) if g => 2, (.B, _) => 3, _ => 4 } }
 pub fn catch_guard(n: u64) -> u64 { two(n) catch { E1.Bad if n > 2 => 1, Late {} => 5, _ => 2 } }
+pub fn guard_columns(a: bool, b: bool, c: bool, n: u64) -> u64 { match (a, b, c) { (true, _, _) if n > 1 => 1, (_, true, _) if n > 2 => 2, (_, _, true) if n > 3 => 3, _ => 4 } }
+pub fn guard_bare(v: Option<u64>, c: bool) -> u64 { match v { None if c => 1, .None => 2, _ => 3 } }
+pub fn guard_either(n: u64, c: bool) -> u64 { match n { _ if c => 1, 1 | _ => 2 } }

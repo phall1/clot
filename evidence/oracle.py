@@ -105,8 +105,7 @@ def count(tokens, src=b""):
 
 def free_arms(texts, at, src, arrows, catch):
     """How many fewer choices the arms make than one for each before the last. Runs every value the
-    patterns can tell apart through the arms: an arm makes a choice for each set of values, alike so far,
-    that it takes only part of."""
+    patterns can tell apart from the top, and from below each guard, to the next arm that matches it."""
     arms = []
     for arrow in arrows:
         start, guard = arrow, None
@@ -128,12 +127,11 @@ def free_arms(texts, at, src, arrows, catch):
         arms.append((alts, guard))
     # In a `catch`, a struct names one error among several. Every value has an arm without a guard.
     here = [v for v in values([a for alts, _ in arms for a in alts], catch) if any(fits(alts, v) for alts, guard in arms if not guard)]
-    past = {i: () for i in range(len(here))}
     free = len(arms) - 1
-    for alts, guard in arms:
-        took = {i: fits(alts, here[i]) for i in past}
-        free -= len({(past[i], took[i]) for i in past}) - len(set(past.values()))
-        past = {i: past[i] + (took[i],) for i in past if guard or not took[i]}
+    for start, (alts, guard) in enumerate([([("any",)], True), *arms]):
+        if guard:  # the arms that control can go to from the top, or from below this one
+            ways = {next(i for i, (a, _) in enumerate(arms) if i >= start and fits(a, v)) for v in here if start == 0 or fits(alts, v)}
+            free -= len(ways) - 1
     return free
 
 

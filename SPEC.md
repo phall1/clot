@@ -95,18 +95,19 @@ match a {
 Here the second arm adds nothing. Everything that gets that far is either a `.Some`, which it must
 match, or a `.None`, which it cannot.
 
-The rule: **an arm adds 1 for each group of values that every arm above treated alike, and that it
-matches only in part.** With no guards, everything still in play is one group, so this is 1 for each arm
-before the last. With a guard, work it out as follows.
+So draw it as a graph. Control looks for an arm at the top of the `match`, and looks again below each guard
+that fails. **Each of these places adds one less than the number of arms it can lead to.** An arm's own share is
+the number of places that can lead to it and also to some later arm. A guard adds its own 1 besides.
 
-**The values.** Take one value for every combination of patterns in the `match` that some value could
-match at once, and one that matches none of them. `A | B` counts as two patterns here. Then drop each
-value that no arm without a guard matches: a `match` leaves nothing out, so there is no such value.
+With no guards there is one place, the top, which can lead to every arm. That is 1 for each arm before the last.
+With a guard, find out what a place can lead to by trying values:
 
-**The arms.** Start with every value in one group. Take the arms in order. Each splits every group into
-the values it matches and the rest. The arm adds 1 for each group where both sides have something in
-them. If the arm has a guard, both sides go on to the next arm, as separate groups. If not, only the
-rest does.
+- **The values.** Take one value for every combination of patterns in the `match` that some value could match
+  at once, and one that matches none of them. `A | B` counts as two patterns here. Then drop each value
+  that no arm without a guard matches: a `match` leaves nothing out, so there is no such value.
+- **The top** can lead to an arm if the arm is the first that matches some value.
+- **A guard that failed** can lead to a later arm if, for some value that the guard's own pattern matches, that
+  arm is the first after the guard to match it.
 
 **What matches.** Patterns are compared as they are written, with no knowledge of types:
 
@@ -147,12 +148,16 @@ Files are those that end in `.blood`, except `package.blood` and `workspace.bloo
 Directories whose names start with a dot are skipped, and so are links to directories. All of these are
 read when named outright.
 
-## One way out that no score shows
+## Two ways out that no score shows
 
-`provide { Open(path) } { .. }` fails if the layer fails to start, and nothing at the `provide` says
-so: the `fails` is on the layer's declaration, which may be in another package. A tool that reads one
-file cannot know, so this is not counted. The checker's graphs show how often it happens; see
-[FINDINGS.md](FINDINGS.md#how-the-count-was-checked).
+A tool that reads one file cannot know which definitions can fail, and there are two places where Blood does not
+make the body say so:
+
+- `provide { Open(path) } { .. }` fails if the layer fails to start. The `fails` is on the layer's
+  declaration.
+- `f(g())?` has one `?` for two calls, and `g` may be one that fails. Written `f(g()?)?` it counts 2.
+
+Neither is counted. [FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often they occur.
 
 ## Reading the parser's tree
 
@@ -179,7 +184,7 @@ Every rule above is one node of `blood.Surface`, with these facts to know:
 count bytes. `complexity` is always `decisions.length + 1`.
 
 Functions come in path order, then source order, and decisions by `lo`. Two decisions can share a
-place, as when an arm adds 2. A file or directory that cannot be read, or a file that cannot be parsed,
+place, since an arm can add more than 1. A file or directory that cannot be read, or a file that cannot be parsed,
 is in `problems`, and the exit code is 2. With `--max N`, only functions above `N` are printed, and the
 exit code is 1 if there is one.
 

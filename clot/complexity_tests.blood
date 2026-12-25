@@ -307,31 +307,40 @@ test "every decision lies inside the function it counts for" (seed: u64, mut t: 
     }
 }
 
-/// Whether pattern part `part` matches value `v`: 0 to 2 are `.V0` to `.V2`, and 3 is `_` or a value no arm names.
-priv fn part_takes(part: u64, v: u64) -> bool { part == 3 || part == v }
+/// An arm over a pair. A part from 0 to 2 is `.V0` to `.V2`, and 3 is `_`.
+@derive(Copy)
+priv struct PairArm { priv left: u64, priv right: u64, priv guarded: bool }
 
-priv fn part_text(part: u64) -> str { if part == 3 { "_" } else { ".V$part" } }
+/// Whether an arm takes pair `i`, the values `i / 4` and `i % 4`. Value 3 is one that no arm names.
+priv fn PairArm.takes(a: PairArm, i: u64) -> bool { (a.left == 3 || a.left == i / 4) && (a.right == 3 || a.right == i % 4) }
 
-test "arms over pairs make the choices that every pair of values run through them needs" (seed: u64, mut t: std.Tape) {
-    // Pair `i` is the values `i / 4` and `i % 4`; pairs in one group have been treated alike, and group 0 is gone.
-    let group: Vec<u64> = Vec.filled(16, 1)
-    let (groups, complexity): (u64, u64) = (1, 1)
-    let text = "match a {"
+priv fn PairArm.text(a: PairArm) -> str {
+    let (left, right) = (if a.left == 3 { "_" } else { ".V${a.left}" }, if a.right == 3 { "_" } else { ".V${a.right}" })
+    "($left, $right)${if a.guarded { " if b" } else { "" }} => c"
+}
+
+/// How many arms can be the next one from `start` on for some of `pairs`.
+priv fn arms_ahead(arms: [PairArm], start: u64, pairs: [u64]) -> u64 {
+    let ahead: Set<u64> = Set.new()
+    for i in pairs { for k in start..arms.len() { if arms[k].takes(i) { let _ = ahead.insert(k); break } } }
+    ahead.len()
+}
+
+test "guarded arms over pairs score the cyclomatic number of the graph every pair takes through them" (seed: u64, mut t: std.Tape) {
+    let arms: Vec<PairArm> = []
+    let left = [i for i in 0..16]
     for _ in 0..1 + t.pick(6) {
-        let (left, right, guarded) = (t.pick(4), t.pick(4), t.pick(2) == 0)
-        let taken = [i for i in 0..16 if group[i] > 0 && part_takes(left, i / 4) && part_takes(right, i % 4)]
-        if taken.is_empty() { continue }
-        text.push("\n(${part_text(left)}, ${part_text(right)})${if guarded { " if b" } else { "" }} => c")
-        for g in 1..groups + 1 {
-            let here = [i for i in taken if group[i] == g]
-            if here.is_empty() { continue }
-            if here.len() < [i for i in 0..16 if group[i] == g].len() { complexity += 1 }
-            groups += 1
-            for i in here { group[i] = if guarded { groups } else { 0 } }
-        }
-        if guarded { complexity += 1 }
+        let arm = PairArm { left: t.pick(4), right: t.pick(4), guarded: t.pick(2) == 0 }
+        if [i for i in left if arm.takes(i)].is_empty() { continue }
+        if !arm.guarded { left.retain { i => !arm.takes(i) } }
+        arms.push(arm)
     }
-    if for g in group { if g > 0 { break true } } else { false } { text.push("\n_ => d") }
-    text.push(" }")
-    std.test.assert_eq(text, score(text)?, complexity)
+    if !left.is_empty() { arms.push(PairArm { left: 3, right: 3, guarded: false }) }
+    // Nodes: the top, each guard, each arm's code and the end. Edges: to the next arm, into each guarded arm's code, and to the end.
+    let guards = [k for k in 0..arms.len() if arms[k].guarded]
+    let nodes = 2 + guards.len() + arms.len()
+    let edges = arms_ahead(arms, 0, [i for i in 0..16]) + guards.len() + arms.len()
+    for k in guards { edges += arms_ahead(arms, k + 1, [i for i in 0..16 if arms[k].takes(i)]) }
+    let text = "match a {\n${std.text.join([a.text() for a in arms], "\n")} }"
+    std.test.assert_eq(text, score(text)?, edges + 2 - nodes)
 }
