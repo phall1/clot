@@ -55,6 +55,8 @@ def pattern(r, kind, depth=2, top=True):
     parts = [(name, *pattern(r, t, depth - 1, False)) for name, t in fields]
     if not fields:
         text = r.choice(names)
+    elif names[0] == ".Some" and r.random() < 0.5:
+        text = f"{r.choice(names)} {{ value: {parts[0][1]} }}"
     elif fields[0][0]:
         text = f"{r.choice(names)} {{ {', '.join(f'{name}: {t}' for name, t, _ in parts)} }}"
     else:

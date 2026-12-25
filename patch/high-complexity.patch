@@ -1,9 +1,9 @@
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
-index 00000000..a6000cee
+index 00000000..23fb1382
 --- /dev/null
 +++ b/compiler/lint/complexity.blood
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,337 @@
 +/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
 +/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
 +/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
@@ -227,6 +227,8 @@ index 00000000..a6000cee
 +            out
 +        }
 +        .Tuple { items } => Shape { name: "()", only: true }.with_parts(tree, [blood.SurfacePatField { name: "$i", pat: items[i] } for i in 0..items.len()])
++        .Variant { path, fields, braced: false, rest: false } if fields.len() == 1 =>
++            Shape { name: path.clone() }.with_parts(tree, [blood.SurfacePatField { name: ONLY_FIELD, pat: fields[0].pat }])
 +        .Variant { path, fields, braced, .. } => Shape { name: path.clone(), only: braced && names_struct(path) }.with_parts(tree, fields)
 +        .Name { path } if path.contains(".") || is_capital(path.byte(0)) => [Shape { name: path.clone() }]
 +        .Name { .. } | .Wildcard => [Shape { name: "_" }]
@@ -271,10 +273,13 @@ index 00000000..a6000cee
 +    } else { true }
 +}
 +
++/// The one field of `.Some(x)`, whatever it is called: `.Some { value: x }` is the same.
++priv const ONLY_FIELD: str = "_"
++
 +/// What `shapes` ask of the part `name`.
 +priv fn asked(shapes: [Shape], name: str) -> Vec<Shape> {
 +    let out: Vec<Shape> = []
-+    for shape in shapes { for part in shape.parts { if part.name == name { out.push(part.shape.clone()) } } }
++    for shape in shapes { for part in shape.parts { if part.name == name || part.name == ONLY_FIELD || name == ONLY_FIELD { out.push(part.shape.clone()) } } }
 +    out
 +}
 +
@@ -338,10 +343,10 @@ index 00000000..a6000cee
 +}
 diff --git a/compiler/lint/complexity_tests.blood b/compiler/lint/complexity_tests.blood
 new file mode 100644
-index 00000000..f4e2c10f
+index 00000000..6fc2522d
 --- /dev/null
 +++ b/compiler/lint/complexity_tests.blood
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,358 @@
 +/// The rules one at a time, then all together: programs drawn at random with the control-flow
 +/// graph each one means, whose cyclomatic number the score must equal.
 +namespace blood.lint
@@ -431,6 +436,7 @@ index 00000000..f4e2c10f
 +        ("match a { x if x => b, .A => c, .B => d, .C => e }", 4),
 +        ("match a { .Some(_) if x => b, .Some(true) => c, .Some(false) => d, .None => e }", 4),
 +        ("match a { .Some(.A | .B) if x => b, .Some(.A) => c, .Some(.B) => d, .Some(.C) => e, .None => f }", 5),
++        ("match a { .Some(.A) if x => b, .Some { value: .A } => c, .Some(_) => d, .None => e }", 4),
 +        ("match a { (.A, _) if x => b, (_, true) => c, (.A, _) => d, _ => e }", 5),
 +        ("match a { 1 | 2 if x => b, 2 | 3 => c, _ => d }", 5),
 +        ("match a { 1 | 2 if x => b, 2 | 3 if y => c, 1 => d, _ => e }", 6),

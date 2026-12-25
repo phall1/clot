@@ -136,6 +136,9 @@ def free_arms(texts, at, src, arrows, catch):
     return len(arms) - 1 - sum(len(w) - 1 for w in ways.values())
 
 
+SOLE = "the only field"  # of `.Some(x)`, however another pattern spells it
+
+
 def pattern(t, i):
     """The alternatives at `t[i:]`: ("any",), ("is", word) or (word, {field: alternatives})."""
     alts = []
@@ -162,6 +165,8 @@ def pattern(t, i):
                     fields[n], i = pattern(t, i)
                     n += 1
             i += 1
+            if close == b")" and len(fields) == 1 and head and t[i - 2] != b"..":
+                fields = {SOLE: fields[0]}
             if head == b"" and len(fields) == 1 and t[i - 2] != b",":
                 alts += fields[0]  # `(A | B)` is no tuple
             else:
@@ -180,7 +185,7 @@ def is_struct(alt):
     """Whether every value has the shape of `alt`: a tuple, or `Name { .. }` that is no variant by its spelling."""
     head, fields = alt
     owner = head.rpartition(b".")[0].rpartition(b".")[2]
-    return head == b"" or bool(fields) and 0 not in fields and (b"." not in head or owner[:1].islower())
+    return head == b"" or bool(fields) and not {0, SOLE} & fields.keys() and (b"." not in head or owner[:1].islower())
 
 
 def one_name(x, y):
@@ -199,7 +204,9 @@ def values(alts, others=False):
     out = [None] if others or not any(is_struct(alt) for s in shapes for alt in s) else []
     for shape in shapes:
         keys = sorted({k for _, fields in shape for k in fields}, key=str)
-        parts = [values([a for _, fields in shape for a in fields.get(k, [])]) for k in keys]
+        if SOLE in keys:
+            keys = [SOLE]
+        parts = [values([a for _, fields in shape for f, inner in fields.items() if SOLE in (k, f) or f == k for a in inner]) for k in keys]
         out += [(shape[0][0], dict(zip(keys, chosen))) for chosen in itertools.product(*parts)]
     return out
 
@@ -209,7 +216,7 @@ def fits(alts, value):
         alt == ("any",)
         or value is not None
         and one_name(alt[0], value[0])
-        and all(fits(inner, value[1][k]) for k, inner in alt[1].items())
+        and all(fits(inner, value[1][SOLE if SOLE in value[1] else k]) for k, inner in alt[1].items())
         for alt in alts
     )
 

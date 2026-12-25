@@ -87,6 +87,7 @@ test "an arm adds nothing when guards above it leave no choice" {
         ("match a { x if x => b, .A => c, .B => d, .C => e }", 4),
         ("match a { .Some(_) if x => b, .Some(true) => c, .Some(false) => d, .None => e }", 4),
         ("match a { .Some(.A | .B) if x => b, .Some(.A) => c, .Some(.B) => d, .Some(.C) => e, .None => f }", 5),
+        ("match a { .Some(.A) if x => b, .Some { value: .A } => c, .Some(_) => d, .None => e }", 4),
         ("match a { (.A, _) if x => b, (_, true) => c, (.A, _) => d, _ => e }", 5),
         ("match a { 1 | 2 if x => b, 2 | 3 => c, _ => d }", 5),
         ("match a { 1 | 2 if x => b, 2 | 3 if y => c, 1 => d, _ => e }", 6),

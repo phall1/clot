@@ -1,0 +1,11 @@
+152414 definitions with 1043100 choices equal, 4 differ
+185 `provide`s hold a layer that can fail to start, which no score shows
+11 definitions with 40 choices skipped: all
+73 definitions with 0 choices skipped: no function of that name in the source
+17 definitions with 63 choices skipped: race
+9 definitions with 45 choices skipped: timeout
+3630 functions with 17278 choices in the report and in no dump
+pkg/ratelimit/keyed_tests.blood	ratelimit.must_sharded	{'failure': -1, 'arm': -1}
+compiler/drive_core/toolchain/manage_tests.blood	blood.drive_core.toolchain_install_from_local, toolchain_set_default, toolchain_list, and toolchain_use end-to-end	{'failure': 1}
+compiler/drive/session/checkout/read_tests.blood	blood.drive.catalog index zero-copy parser rejects malformed frames, bounds overflows, and bad table invariants	{'failure': -1}
+compiler/prove/domain/loops/refine.blood	blood.prove.vb_loop_refine	{'arm': 1}

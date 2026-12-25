@@ -218,7 +218,10 @@ def lands(blocks, way, site):
     """The source expression a way out leads to, past the blocks where the `match` at `site` binds names."""
     while isinstance(way, int) and blocks[way].kind == "g" and blocks[way].source == "match" and (blocks[way].binds or blocks[way].site == site):
         way = blocks[way].targets[0]
-    return blocks[way].site if isinstance(way, int) else way
+    if isinstance(way, int):
+        return blocks[way].site
+    # A `&&` kept as a value in cleanup is copied with it, and each copy goes on to its own block.
+    return way if way == "same place" or blocks[way[2]].source == "match" else (*way[:2], blocks[way[2]].site)
 
 
 def joined(choices):
