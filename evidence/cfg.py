@@ -125,7 +125,10 @@ def decisions(blocks, under, stubs):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
             out[blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
             continue
-        if len(ways_from[b]) < 2 or b in inner or blocks[b].source in NO_CHOICE and not blocks[b].tests_value:
+        cleans_up = blocks[b].source in NO_CHOICE and not blocks[b].tests_value
+        if blocks[b].source == "provide" and any(blocks[t].site != blocks[b].site for t in ways_from[b]):
+            cleans_up = False  # `if provide { L } { f() }` branches on what its body gives
+        if len(ways_from[b]) < 2 or b in inner or cleans_up:
             continue
         ways, seen, todo = set(), {b}, list(ways_from[b])
         while todo:
@@ -223,6 +226,9 @@ def main():
             name = name.rsplit(".", 1)[0]
             if "_for_" in name:
                 name = next((n for n in slugs(name) if (f["file"], n) in alone), name)
+        elif functions[f["file"], name] and (f["file"], name.rsplit(".", 1)[0]) in alone:
+            # A layer's method and a function may share a name; the layer comes first.
+            functions[f["file"], name.rsplit(".", 1)[0]].append(functions[f["file"], name].pop())
         functions[f["file"], name].append(f)
     skipped, layers = collections.Counter(), 0
     results = collections.defaultdict(list)
