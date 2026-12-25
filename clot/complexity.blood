@@ -137,10 +137,15 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
     }
 }
 
-/// An arm chooses when two values that every arm above treated alike part at it. Without guards that is
-/// every arm but the last; after a guard fails, an arm may be sure to match, or sure not to.
+/// An arm chooses when two values that every arm above treated alike part at it. Without guards, each
+/// arm but the last does; after a guard fails, an arm may be sure to match, or sure not to.
 /// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
 priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
+    if for arm in arms { if arm.guard is .Some(_) { break false } } else { true } {
+        let choosing = if passes_on || arms.is_empty() { arms.len() } else { arms.len() - 1 }
+        for arm in arms[..choosing] { out.push(Decision { choice, within: tree.pats[arm.pat.index()].span }) }
+        return
+    }
     let alike: Vec<Vec<Option<blood.SurfacePatId>>> = [arm_values(tree, arms, passes_on)]
     for arm in arms {
         let span = tree.pats[arm.pat.index()].span
@@ -150,8 +155,8 @@ priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, a
             let taken = [v for v in values if takes(tree, arm.pat, v)]
             let left = [v for v in values if !takes(tree, arm.pat, v)]
             if !taken.is_empty() && !left.is_empty() { parts = true }
-            if arm.guard is .Some(_) { rest.push(taken) }
-            rest.push(left)
+            if !taken.is_empty() && arm.guard is .Some(_) { rest.push(taken) }
+            if !left.is_empty() { rest.push(left) }
         }
         if parts { out.push(Decision { choice, within: span }) }
         if arm.guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }

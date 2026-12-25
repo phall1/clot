@@ -3,15 +3,15 @@ Model name: Intel(R) Xeon(R) CPU @ 2.20GHz
 Core(s) per socket: 8
 clot, --release
 3967376 200509402
-0.91s wall, 10.23s user, 0.83s system
-0.90s wall, 10.18s user, 0.79s system
-0.90s wall, 10.17s user, 0.84s system
-0.92s wall, 10.29s user, 0.78s system
-0.90s wall, 10.25s user, 0.81s system
-0.88s wall, 10.26s user, 0.78s system
-0.92s wall, 10.25s user, 0.83s system
-0.92s wall, 10.25s user, 0.79s system
-0.91s wall, 10.22s user, 0.78s system
-0.89s wall, 10.16s user, 0.80s system
+0.85s wall, 10.28s user, 0.75s system
+0.87s wall, 10.27s user, 0.78s system
+0.85s wall, 10.28s user, 0.74s system
+0.90s wall, 10.47s user, 0.75s system
+0.88s wall, 10.41s user, 0.79s system
+0.89s wall, 10.34s user, 0.78s system
+0.85s wall, 10.26s user, 0.78s system
+0.87s wall, 10.30s user, 0.78s system
+0.90s wall, 10.45s user, 0.74s system
+0.90s wall, 10.39s user, 0.78s system
   484 26645 compiler/lint/types.blood
-100 runs: 0.38s wall, 0.19s user, 0.19s system
+100 runs: 0.29s wall, 0.15s user, 0.14s system

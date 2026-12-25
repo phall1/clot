@@ -77,6 +77,11 @@ test "an arm adds nothing when guards above it leave no choice" {
     assert score("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }")? == 4
 }
 
+test "a match with many guards takes no longer than its arms are long" {
+    let arms = std.text.join([".A$i if x => b" for i in 0..60], "\n")
+    assert score("match a { $arms\n _ => c }")? == 121
+}
+
 test "an assertion adds nothing, and its condition counts as written" {
     assert score("assert a")? == 1
     assert score("let assert .Some(a) = b")? == 1
