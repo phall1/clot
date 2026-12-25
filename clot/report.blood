@@ -2,10 +2,10 @@
 namespace clot
 
 @derive(Copy)
-pub struct Ranked { pub file: u64, pub function: u64, pub complexity: u64 }
+priv struct Ranked { priv file: u64, priv function: u64, priv complexity: u64 }
 
 /// Every scored function, highest first, then in path and source order.
-pub fn rank(files: [File]) -> Vec<Ranked> {
+priv fn rank(files: [File]) -> Vec<Ranked> {
     let out = [
         Ranked { file: i, function: j, complexity: files[i].functions[j].complexity() }
         for (i, j) in all_functions(files)
@@ -20,8 +20,8 @@ priv fn all_functions(files: [File]) -> Vec<(u64, u64)> {
     out
 }
 
-/// The exact bytes of the token that adds `d`.
-pub fn mark(source: str, d: Decision) -> blood.TextSpan {
+/// The bytes of the token that adds `d`, or the whole call or arm when no token does.
+priv fn mark(source: str, d: Decision) -> blood.TextSpan {
     let word = d.choice.word() ?? return d.within
     let tokens = try { blood.parse_lex(source[d.within.lo.to_u64()..d.within.hi.to_u64()])? } catch { blood.Rejected { .. } => return d.within }
     for t in tokens {
@@ -56,12 +56,14 @@ priv fn Lines.span(lines: Lines, source: str, line: u64) -> (u64, u64) {
     (lines.starts[line - 1], end)
 }
 
-pub fn render_ranking(files: [File], ranked: [Ranked], total: u64) -> str {
+priv fn render_ranking(files: [File], ranked: [Ranked], total: u64) -> str {
     let out = ""
+    let lines: Vec<Option<Lines>> = [.None for _ in files]
     for r in ranked {
         let file = files[r.file]
         let f = file.functions[r.function]
-        let (line, _) = Lines.of(file.source).place(f.span.lo)
+        if lines[r.file] is .None { lines[r.file] = .Some(Lines.of(file.source)) }
+        let line = if lines[r.file] is .Some(all) { all.place(f.span.lo).0 } else { 0 }
         out.push("${pad(r.complexity)}  ${f.name}\n       ${file.path}:$line  ${breakdown(f.decisions)}\n")
     }
     out.push("${ranked.len()} of $total functions\n")
@@ -77,12 +79,12 @@ priv fn pad(n: u64) -> str {
 /// How rare a score is: 1 in `.1` functions of Blood v0.0.22 scores at least `.0`.
 priv const RARITY: [(u64, u64); 5] = [(157, 1000), (60, 100), (43, 50), (26, 20), (17, 10)]
 
-pub fn render_each(files: [File], ranked: [Ranked]) -> str {
+priv fn render_each(files: [File], ranked: [Ranked]) -> str {
     std.text.join([render_explained(files[r.file], files[r.file].functions[r.function]) for r in ranked], "\n")
 }
 
 /// The function's score, then each line that adds to it with the tokens that do underlined.
-pub fn render_explained(file: File, f: Function) -> str {
+priv fn render_explained(file: File, f: Function) -> str {
     let lines = Lines.of(file.source)
     let (head, column) = lines.place(f.span.lo)
     let out = "${f.name} scores ${f.complexity()}: 1"
@@ -104,20 +106,17 @@ pub fn render_explained(file: File, f: Function) -> str {
     out
 }
 
-/// Carets under each mark, cut at the end of the line; other bytes become the space they take.
+/// A caret where each mark starts, then `~` to its end or the end of the line. Marks come in order, so
+/// one inside another is drawn over it. Other bytes become the space they take.
 priv fn underline(source: str, lo: u64, hi: u64, marks: [blood.TextSpan]) -> str {
-    let out = ""
-    let at = lo
+    let row: Vec<u8> = [if source.byte(i) == '\t' { '\t' } else { ' ' } for i in lo..hi]
+    let end = lo
     for m in marks {
-        while at < m.lo.to_u64() {
-            if source.byte(at) == '\t' { out.push("\t") } else if std.text.is_char_boundary(source, at) { out.push(" ") }
-            at += 1
-        }
-        while at < m.hi.to_u64() && at < hi {
-            if std.text.is_char_boundary(source, at) { out.push("^") }
-            at += 1
-        }
+        end = std.num.max(end, std.num.min(m.hi.to_u64(), hi))
+        for i in m.lo.to_u64()..std.num.min(m.hi.to_u64(), hi) { row[i - lo] = if i == m.lo.to_u64() { '^' } else { '~' } }
     }
+    let out = ""
+    for i in lo..end { if std.text.is_char_boundary(source, i) { out.push(match row[i - lo] { '^' => "^", '~' => "~", '\t' => "\t", _ => " " }) } }
     out
 }
 
@@ -129,7 +128,7 @@ priv struct JsonFunction { priv file: str, priv name: str, priv line: u64, priv 
 priv struct JsonProblem { priv file: str, priv message: str }
 
 /// Every function above `max` with each of its decisions, in path and source order, one per line.
-pub fn render_json(files: [File], max: u64) -> str needs { std.tasks.Tasks } {
+priv fn render_json(files: [File], max: u64) -> str needs { std.tasks.Tasks } {
     let functions = std.tasks.par_map_dynamic(files, 4) { file => json_functions(file, max) }
     let problems: Vec<JsonProblem> = []
     for f in files { if f.problem is .Some(message) { problems.push(JsonProblem { file: f.path.clone(), message: message.clone() }) } }

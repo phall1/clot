@@ -1,7 +1,7 @@
 /// `clot`: cyclomatic complexity for Blood, explained down to the token.
 namespace clot
 
-pub const VERSION: str = "clot 0.1.0"
+priv const VERSION: str = "clot 0.1.0"
 
 /// Cyclomatic complexity for Blood. A path ranks what it holds; a function's name explains its score.
 @derive(cli.Command)
@@ -12,7 +12,7 @@ priv struct Cli {
 }
 
 /// How many functions a ranking shows when `--max` does not say.
-const SHOWN: u64 = 20
+priv const SHOWN: u64 = 20
 
 priv struct Targets { priv paths: Vec<str> = [], priv names: Vec<str> = [] }
 
@@ -25,13 +25,15 @@ priv fn Targets.of(targets: [str]) -> Targets needs { std.sys.Fs } fails { std.s
 }
 
 /// How many files a worker takes at a time.
-const RUN: u64 = 16
+priv const BATCH: u64 = 16
 
-pub fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } {
     let found: Vec<str> = []
-    for p in paths { for f in blood_files(p)? { found.push(f.clone()) } }
-    let runs = [i * RUN for i in 0..(found.len() + RUN - 1) / RUN]
-    let batches = std.tasks.par_map_dynamic(runs, 1) { lo => scan_files(found[lo..std.num.min(lo + RUN, found.len())]) }
+    for p in paths { found.append_move(blood_files(p)) }
+    found.sort()
+    found.dedup()
+    let starts = [i * BATCH for i in 0..(found.len() + BATCH - 1) / BATCH]
+    let batches = std.tasks.par_map_dynamic(starts, 1) { lo => scan_files(found[lo..std.num.min(lo + BATCH, found.len())]) }
     let files: Vec<File> = Vec.with_capacity(found.len())
     for batch in move batches { files.append_move(move batch) }
     files
@@ -62,8 +64,9 @@ priv fn render(files: [File], opts: Cli, by_name: bool) -> (str, bool) needs { s
 
 priv fn run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let targets = Targets.of(opts.targets)?
-    let files = scan(targets.paths)?
+    let files = scan(targets.paths)
     let problems = ["${f.path}: $message" for f in files if f.problem is .Some(message)]
+    if files.is_empty() { problems.push("no Blood files under ${std.text.join(targets.paths, ", ")}") }
     if !targets.names.is_empty() {
         for name in keep_named(mut files, targets.names) { problems.push("no path or function is named `$name`") }
     }

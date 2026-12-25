@@ -4,7 +4,7 @@
 It lexes a function's bytes, matches brackets, and counts tokens. `oracle.py REPORT.json ROOT`
 recounts every function in a `clot --json --all` report and prints each disagreement.
 """
-import collections, json, multiprocessing, re, sys
+import collections, itertools, json, multiprocessing, re, sys
 
 WORD = re.compile(rb"r#[A-Za-z_]\w*|[A-Za-z_]\w*")
 RAW = re.compile(rb'r(#*)"')
@@ -99,13 +99,14 @@ def count(tokens, src=b""):
         if kind == "=>" and weight:
             arms[home].append(i)
     for home, found in arms.items():
-        n["=>"] -= sure_arms(texts, [at for _, at in tokens], src, found, home[0] == b"catch")
+        n["=>"] -= free_arms(texts, [at for _, at in tokens], src, found, home[0] == b"catch")
     return n
 
 
-def sure_arms(texts, at, src, arrows, catch):
-    """How many arms before the last choose nothing. Each pattern written stands for a value. An arm
-    chooses when it takes one value and not another, both still here, that took the same arms so far."""
+def free_arms(texts, at, src, arrows, catch):
+    """How many fewer choices the arms make than one for each before the last. Runs every value the
+    patterns can tell apart through the arms: an arm makes a choice for each set of values, alike so far,
+    that it takes only part of."""
     arms = []
     for arrow in arrows:
         start, guard = arrow, None
@@ -125,20 +126,15 @@ def sure_arms(texts, at, src, arrows, catch):
         words = [src[at[k] : at[k + 1]].strip() if texts[k] in (b'"', b"0") else texts[k] for k in range(start, guard or arrow)]
         alts, _ = pattern(words, 0)
         arms.append((alts, guard))
-    values = {repr(alt): alt for alts, _ in arms for alt in alts}.values()
-    past = {i: () for i, _ in enumerate(values)}
-    sure = 0
-    for alts, guard in arms[:-1]:
-        # In a `catch`, a struct names one error among several.
-        took = {i: ("any",) in alts if catch and v == ("any",) else wide(alts, [v]) for i, v in enumerate(values) if i in past}
-        sure += len({(past[i], took[i]) for i in past}) == len(set(past.values()))
+    # In a `catch`, a struct names one error among several. Every value has an arm without a guard.
+    here = [v for v in values([a for alts, _ in arms for a in alts], catch) if any(fits(alts, v) for alts, guard in arms if not guard)]
+    past = {i: () for i in range(len(here))}
+    free = len(arms) - 1
+    for alts, guard in arms:
+        took = {i: fits(alts, here[i]) for i in past}
+        free -= len({(past[i], took[i]) for i in past}) - len(set(past.values()))
         past = {i: past[i] + (took[i],) for i in past if guard or not took[i]}
-    return sure
-
-
-def wide(a, b):
-    """Whether the alternatives `a` match all that the alternatives `b` do."""
-    return all(any(wider(x, y) for x in a) for y in b)
+    return free
 
 
 def pattern(t, i):
@@ -178,24 +174,42 @@ def pattern(t, i):
             return alts, i
 
 
-def wider(a, b):
-    """Whether the alternative `a` matches all that `b` does."""
-    if a == ("any",) or b == ("any",):
-        return always(a)
-    x, y = a[0], b[0]
-    named = x[:1] != b'"' and any(p.endswith(b"." + q.removeprefix(b".")) for p, q in ((x, y), (y, x)))
-    return (x == y or named) and all(
-        wide(alts, b[1].get(k, [("any",)])) for k, alts in a[1].items()
+def is_struct(alt):
+    """Whether every value has the shape of `alt`: a tuple, or `Name { .. }` that is no variant by its spelling."""
+    head, fields = alt
+    owner = head.rpartition(b".")[0].rpartition(b".")[2]
+    return head == b"" or bool(fields) and 0 not in fields and (b"." not in head or owner[:1].islower())
+
+
+def one_name(x, y):
+    """Whether two heads are one word, or `.Io` and `E.Io`."""
+    return x == y or x[:1] != b'"' and any(p.endswith(b"." + q.removeprefix(b".")) for p, q in ((x, y), (y, x)))
+
+
+def values(alts, others=False):
+    """A value for every way to match or fail each part of `alts`; `None` is one that fits no shape among them."""
+    shapes = []
+    for alt in alts:
+        if alt != ("any",):
+            like = next((s for s in shapes if one_name(s[0][0], alt[0])), None)
+            shapes.remove(like) if like else None
+            shapes.append([*(like or []), alt])
+    out = [None] if others or not any(is_struct(alt) for s in shapes for alt in s) else []
+    for shape in shapes:
+        keys = sorted({k for _, fields in shape for k in fields}, key=str)
+        parts = [values([a for _, fields in shape for a in fields.get(k, [])]) for k in keys]
+        out += [(shape[0][0], dict(zip(keys, chosen))) for chosen in itertools.product(*parts)]
+    return out
+
+
+def fits(alts, value):
+    return any(
+        alt == ("any",)
+        or value is not None
+        and one_name(alt[0], value[0])
+        and all(fits(inner, value[1][k]) for k, inner in alt[1].items())
+        for alt in alts
     )
-
-
-def always(a):
-    """Whether an alternative cannot fail: a new name, or a tuple or struct of alternatives that cannot."""
-    if a == ("any",):
-        return True
-    owner = a[0].rpartition(b".")[0].rpartition(b".")[2]
-    struct = a[0] == b"" or re.fullmatch(rb"[a-zA-Z_][\w.]*", a[0]) and a[1] and 0 not in a[1] and (b"." not in a[0] or owner[:1].islower())
-    return bool(struct) and all(any(map(always, alts)) for alts in a[1].values())
 
 
 def walk(texts):

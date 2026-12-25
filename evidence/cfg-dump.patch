@@ -43,10 +43,10 @@ index b8da7110..9ca704e6 100644
  }
 diff --git a/compiler/lint/cxdump.blood b/compiler/lint/cxdump.blood
 new file mode 100644
-index 00000000..c3cf8bc0
+index 00000000..f0b9daa6
 --- /dev/null
 +++ b/compiler/lint/cxdump.blood
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,136 @@
 +/// One line per checked definition: its expressions that bear on control flow, and every
 +/// control-flow graph the checker built for it. Never shipped; it feeds clot's `evidence/cfg.py`.
 +namespace blood.lint;
@@ -137,6 +137,17 @@ index 00000000..c3cf8bc0
 +    }
 +}
 +
++/// Every expression of the guards of the `match` or `catch` at `home`.
++priv fn cx_guards(d: blood.Def, arms: [std.meta.MatchArm], home: u64, mut out: std.bytes.Bytes) {
++    let todo: Vec<u64> = []
++    for a in arms { if a.has_guard { todo.push(a.guard.id) } }
++    while todo.len() > 0 {
++        let e = todo.pop() ?? break
++        out.push_str("guard$home#$e ")
++        for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) }
++    }
++}
++
 +/// `[..$parts]` in a quote is a loop no one wrote.
 +priv fn cx_for(s: LintSubject, e: u64) -> str {
 +    if e >= s.expr_spans.len() { return "for" }
@@ -165,6 +176,7 @@ index 00000000..c3cf8bc0
 +    }
 +    for i in 0..s.def.exprs.len() {
 +        if s.def.exprs[i] is .Try { body, .. } { cx_under(s.def, body.id, i, mut out) }
++        match s.def.exprs[i] { .Match { arms, .. } | .Try { arms, .. } => cx_guards(s.def, arms, i, mut out), _ => () }
 +    }
 +    out.push_str("\t")
 +    cx_graph(checked.cfg, checked.cfg, mut out)

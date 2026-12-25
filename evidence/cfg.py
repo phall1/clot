@@ -3,16 +3,22 @@
 
 DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
 every graph the checker made for it. Its cyclomatic number is 1 plus, for each decision, its ways
-out beyond the first. Four steps read decisions off the checker's blocks. None looks at the source.
+out beyond the first. The checker's graph is not one-to-one with the source, so these steps undo what
+it adds. None looks at the source or at what clot said.
 
 1. `a || b` and `x is P` put a constant in a temporary and branch on it again. That edge goes
    straight to the side the constant picks. When the value is kept, writing 1 and writing 0 are one
    way out: `x is P` chooses no more than `x == y` does.
 2. Blocks that test one source expression, such as the tree one `match` compiles to, are one
-   decision with as many ways out as the blocks it hands control to.
+   decision with as many ways out as the blocks it hands control to. When the checker copies an arm
+   or a guard, for each part of `A | B` or each error type, the copies lead to one place in the source.
 3. An empty block that stops the program is not a way out: it is where an `assert` fails, or a case
    the checker proved cannot happen. `let assert` is an assertion too.
 4. Cleanup that the checker copies onto every exit is written once, so it counts once.
+5. A call works or fails. Which error it was is the `catch`'s to ask, so a `try` has as many ways out
+   as there are arms its failures reach.
+6. Branches nobody wrote are not counted: those of a contract, of cleanup, inside an inlined callee,
+   and of the loop behind `[..$parts]` in a quote. A `provide` that can fail to start is counted apart.
 """
 import collections, json, re, sys
 
@@ -116,7 +122,7 @@ def catches(blocks, live, under):
     return {site: len(ways) - 1 for site, ways in arms.items()}
 
 
-def decisions(blocks, under, stubs):
+def decisions(blocks, under, guards, stubs):
     """Ways out beyond the first of each source expression, by expression id. `stubs` are where an
     inlined closure leaves to; the edges into them are the closure's."""
     ways_from = [list(dict.fromkeys(thread(blocks, i, e) for e in range(len(b.targets)))) for i, b in enumerate(blocks)]
@@ -127,7 +133,10 @@ def decisions(blocks, under, stubs):
             live.add(b)
             todo += ways_from[b]
     out = collections.Counter(catches(blocks, live, under))
-    inner, matches = set(), collections.defaultdict(list)
+    inner, matches, tests, enters = set(), collections.defaultdict(list), collections.defaultdict(set), collections.defaultdict(list)
+    for i, b in enumerate(blocks):
+        for t in b.targets:
+            enters[t].append(i)
     for b in sorted(live):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
             out[blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
@@ -148,7 +157,8 @@ def decisions(blocks, under, stubs):
             here = blocks[at]
             if here.stops:
                 continue
-            if here.site == blocks[b].site and (here.real == 0 or here.source == "cmp") and (here.kind in "bs" or here.binds):
+            picks = here.source == "match" and here.kind in "bsg"
+            if here.site == blocks[b].site and (picks or (here.real == 0 or here.source == "cmp") and (here.kind in "bs" or here.binds)):
                 if here.kind != "g":
                     inner.add(at)
                 todo += ways_from[at]
@@ -160,12 +170,15 @@ def decisions(blocks, under, stubs):
                 ways.add(settle(blocks, at) or at)
         # `if match a { .. } { .. }` chooses twice at the `match`: which value, then what to do with it.
         site = blocks[b].site + "'" * blocks[b].tests_value
-        matches[site].append({lands(blocks, w) for w in ways})
+        landed = {lands(blocks, w, blocks[b].site) for w in ways}
+        matches[site].append(landed)
+        if blocks[b].source == "match":
+            tests[site].add((came_from(blocks, enters, guards, b), frozenset(landed)))
         if blocks[b].source != "match":  # the checker copies arms and guards; `joined` sees through it
             out[site] = max(out[site], len(ways) - 1)
     after_copies = {}
     for site, choices in matches.items():
-        more = joined(choices) - out[site]
+        more = (sum(len(ways) - 1 for _, ways in tests[site]) if site in tests else joined(choices)) - out[site]
         if more > 0:
             # A guard copied for `A | B` fails to a different arm from each copy. That is one choice,
             # however many conditions the guard has.
@@ -174,9 +187,24 @@ def decisions(blocks, under, stubs):
     return out
 
 
-def lands(blocks, way):
-    """The source expression a way out leads to, past the blocks where a `match` binds names."""
-    while isinstance(way, int) and blocks[way].binds and blocks[way].source == "match":
+def came_from(blocks, enters, guards, at):
+    """The guards whose failure leads to the test at `at`. A `match` tests its value again after a
+    guard fails, which is a choice of its own, but once for each copy of the guard."""
+    home = blocks[at].site
+    out, seen, todo = set(), {at}, [at]
+    while todo:
+        for b in enters[todo.pop()]:
+            if (home, blocks[b].site) in guards:
+                out.add(blocks[b].site)
+            elif blocks[b].site == home and b not in seen:
+                seen.add(b)
+                todo.append(b)
+    return frozenset(out)
+
+
+def lands(blocks, way, site):
+    """The source expression a way out leads to, past the blocks where the `match` at `site` binds names."""
+    while isinstance(way, int) and blocks[way].kind == "g" and blocks[way].source == "match" and (blocks[way].binds or blocks[way].site == site):
         way = blocks[way].targets[0]
     return blocks[way].site if isinstance(way, int) else way
 
@@ -246,10 +274,12 @@ def main():
     skipped, layers = collections.Counter(), 0
     results = collections.defaultdict(list)
     for file, name, nodes, text in dumped(sys.argv[2]):
-        kinds, under = {}, {}
+        kinds, under, guards = {}, {}, set()
         for kind, site in (n.split("#") for n in nodes.split()):
             if kind.startswith("under"):
                 under[site] = kind[5:]
+            elif kind.startswith("guard"):
+                guards.add((kind[5:], site))
             else:
                 kinds[site] = kind
         hits = functions.get((file, name))
@@ -257,7 +287,7 @@ def main():
         if why:
             skipped[why] += 1
             continue
-        found = [decisions(blocks, under, stubs) for blocks, stubs in graphs(text, kinds)]
+        found = [decisions(blocks, under, guards, stubs) for blocks, stubs in graphs(text, kinds)]
         layers += sum(hidden(blocks) for blocks, _ in graphs(text, kinds))
         # A closure in a `defer` is copied with it, whole graph and all.
         sites = {site: max(d[site] for d in found) for site in set().union(*found)}
