@@ -25,6 +25,7 @@ TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value tha
 # `provide`, `let` and a block branch only to clean up, and `[..$parts]` in a quote is a loop nobody
 # wrote. `catches` answers for `try`.
 NO_CHOICE = {"letassert", "contract", "try", "provide", "spread"}
+GIVES_VALUE = {"match", "for", "dflt", "try", "provide", "if"}
 # Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
 RUNTIME = ("scope", "fork", "all", "race", "timeout")
 
@@ -37,6 +38,7 @@ class Block:
         self.source = kinds.get(site)
         self.forwards = kind == "g" and self.real == 0
         self.binds = self.forwards and all(name[0] != "T" for name, _ in self.facts)
+        self.tests_value = self.source in GIVES_VALUE and any(name == cond and fact[0] == "T" for name, fact in self.facts)
         self.stops = kind in "tu" and self.real == 0 and not self.facts
 
     def run(self, known):
@@ -63,7 +65,7 @@ def thread(blocks, source, edge):
             logic = True
         known = b.run(known)
         asserts = any(blocks[t].stops for t in b.targets)
-        if logic and b.kind == "b" and not asserts and known.get(b.cond) is not None:
+        if logic and b.kind == "b" and not b.tests_value and not asserts and known.get(b.cond) is not None:
             first = at = b.targets[known[b.cond] == "0"]
         elif b.forwards:
             at = b.targets[0]
@@ -85,7 +87,12 @@ def catches(blocks, live, under):
     checker knows some failures' types and sends them straight to their arm, or copies an arm for
     each type; written down, they all meet at the `catch`. `under` is the `try` around each call."""
     arms = collections.defaultdict(set)
-    after_guard = {t for b in live if blocks[b].kind == "b" for t in blocks[b].targets}
+    after_guard, todo = set(), [t for b in live if blocks[b].kind == "b" and (blocks[b].source != "try" or blocks[b].tests_value) for t in blocks[b].targets]
+    while todo:
+        b = todo.pop()
+        if b not in after_guard:
+            after_guard.add(b)
+            todo += [t for t in blocks[b].targets if blocks[b].binds and blocks[t].site == blocks[b].site]
     here = {blocks[b].site for b in live if blocks[b].source == "try"}
     for i in live - after_guard:
         b = blocks[i]
@@ -113,12 +120,12 @@ def decisions(blocks, under, stubs):
             live.add(b)
             todo += ways_from[b]
     out = collections.Counter(catches(blocks, live, under))
-    inner = set()
+    inner, matches = set(), collections.defaultdict(list)
     for b in sorted(live):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
             out[blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
             continue
-        if len(ways_from[b]) < 2 or b in inner or blocks[b].source in NO_CHOICE:
+        if len(ways_from[b]) < 2 or b in inner or blocks[b].source in NO_CHOICE and not blocks[b].tests_value:
             continue
         ways, seen, todo = set(), {b}, list(ways_from[b])
         while todo:
@@ -131,7 +138,7 @@ def decisions(blocks, under, stubs):
             here = blocks[at]
             if here.stops:
                 continue
-            if here.site == blocks[b].site and (here.real == 0 or here.source == "cmp") and (len(ways_from[at]) > 1 or here.binds):
+            if here.site == blocks[b].site and (here.real == 0 or here.source == "cmp") and (here.kind in "bs" or here.binds):
                 if here.kind != "g":
                     inner.add(at)
                 todo += ways_from[at]
@@ -140,11 +147,36 @@ def decisions(blocks, under, stubs):
                 # caller will ask for by type.
                 ways.add("same place")
             else:
-                # A guard that follows `A | B` is copied for each alternative; the copies are one way.
-                copied = blocks[b].source in ("match", "try") and here.kind != "g" and here.site != blocks[b].site
-                ways.add(settle(blocks, at) or ((here.kind, here.site) if copied else at))
-        out[blocks[b].site] = max(out[blocks[b].site], len(ways) - 1)
+                ways.add(settle(blocks, at) or at)
+        # `if match a { .. } { .. }` chooses twice at the `match`: which value, then what to do with it.
+        site = blocks[b].site + "'" * blocks[b].tests_value
+        matches[site].append({lands(blocks, w) for w in ways})
+        if blocks[b].source != "match":  # the checker copies arms and guards; `joined` sees through it
+            out[site] = max(out[site], len(ways) - 1)
+    for site, choices in matches.items():
+        out[site] = max(out[site], joined(choices))
     return out
+
+
+def lands(blocks, way):
+    """The source expression a way out leads to, past the blocks where a `match` binds names."""
+    while isinstance(way, int) and blocks[way].binds and blocks[way].source == "match":
+        way = blocks[way].targets[0]
+    return blocks[way].site if isinstance(way, int) else way
+
+
+def joined(choices):
+    """How many choices a `match` makes. The checker may test its value again after a guard fails,
+    and copies code for each part of `A | B`, so ways out are told apart by where they lead, and two
+    tests that share one are parts of one choice."""
+    groups = []
+    for ways in choices:
+        ways = set(ways)
+        for g in [g for g in groups if g & ways]:
+            groups.remove(g)
+            ways |= g
+        groups.append(ways)
+    return sum(len(g) - 1 for g in groups)
 
 
 def hidden(blocks):

@@ -99,13 +99,14 @@ def count(tokens, src=b""):
         if kind == "=>" and weight:
             arms[home].append(i)
     for found in arms.values():
-        n["=>"] -= after_guards(texts, [at for _, at in tokens], src, found)
+        n["=>"] -= sure_arms(texts, [at for _, at in tokens], src, found)
     return n
 
 
-def after_guards(texts, at, src, arrows):
-    """How many arms only a guard's failure can reach: a guarded arm above matches all they do."""
-    guarded, n = [], 0
+def sure_arms(texts, at, src, arrows):
+    """How many arms before the last choose nothing. Each pattern written stands for a value. An arm
+    chooses when it takes one value and not another, both still here, that took the same arms so far."""
+    arms = []
     for arrow in arrows:
         start, guard = arrow, None
         while True:  # back to the `{`, `,` or new line the arm begins after
@@ -123,10 +124,20 @@ def after_guards(texts, at, src, arrows):
                 break
         words = [src[at[k] : at[k + 1]].strip() if texts[k] in (b'"', b"0") else texts[k] for k in range(start, guard or arrow)]
         alts, _ = pattern(words, 0)
-        n += all(any(wider(g, a) for g in guarded) for a in alts)
-        if guard:
-            guarded += alts
-    return n
+        arms.append((alts, guard))
+    values = {repr(alt): alt for alts, _ in arms for alt in alts}.values()
+    past = {i: () for i, _ in enumerate(values)}
+    sure = 0
+    for alts, guard in arms[:-1]:
+        took = {i: wide(alts, [v]) for i, v in enumerate(values) if i in past}
+        sure += len({(past[i], took[i]) for i in past}) == len(set(past.values()))
+        past = {i: past[i] + (took[i],) for i in past if guard or not took[i]}
+    return sure
+
+
+def wide(a, b):
+    """Whether the alternatives `a` match all that the alternatives `b` do."""
+    return all(any(wider(x, y) for x in a) for y in b)
 
 
 def pattern(t, i):
@@ -155,11 +166,11 @@ def pattern(t, i):
                     fields[n], i = pattern(t, i)
                     n += 1
             i += 1
-            alts.append((head.split(b".")[-1], fields))
+            alts.append((head, fields))
         elif name and head not in (b"true", b"false"):
             alts.append(("any",))
         else:
-            alts.append((head.split(b".")[-1], {}))
+            alts.append((head, {}))
         if i < len(t) and t[i] == b"|":
             i += 1
         else:
@@ -170,8 +181,12 @@ def wider(a, b):
     """Whether the alternative `a` matches all that `b` does."""
     if a == ("any",):
         return True
-    return a[0] == b[0] and all(
-        all(any(wider(x, y) for x in alts) for y in b[1].get(k, [("any",)])) for k, alts in a[1].items()
+    x, y = a[0], b[0]
+    if not isinstance(x, bytes) or not isinstance(y, bytes):
+        return False  # one of them is anything
+    named = x[:1] != b'"' and any(p.endswith(b"." + q.removeprefix(b".")) for p, q in ((x, y), (y, x)))
+    return (x == y or named) and all(
+        wide(alts, b[1].get(k, [("any",)])) for k, alts in a[1].items()
     )
 
 
@@ -225,7 +240,7 @@ def walk(texts):
             elif t == b"catch" and closed != b"try" and prev != b"?":
                 yield "?", live, nesting, i, home  # `f() catch { .. }` fails without a `?`
             if t in (b"match", b"catch"):
-                yield t.decode(), -live, nesting, i, home  # its first arm is free
+                yield t.decode(), -live, nesting, i, home  # its last arm is free
             if not guard and not comprehension:
                 pending.append((len(stack), t))
         elif t == b"with_timeout" and after == b"(":

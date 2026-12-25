@@ -43,10 +43,10 @@ index b8da7110..9ca704e6 100644
  }
 diff --git a/compiler/lint/cxdump.blood b/compiler/lint/cxdump.blood
 new file mode 100644
-index 00000000..4c9557cd
+index 00000000..3c74131d
 --- /dev/null
 +++ b/compiler/lint/cxdump.blood
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,124 @@
 +/// One line per checked definition: its expressions that bear on control flow, and every
 +/// control-flow graph the checker built for it. Never shipped; it feeds clot's `evidence/cfg.py`.
 +namespace blood.lint;
@@ -129,6 +129,8 @@ index 00000000..4c9557cd
 +        let e = todo.pop() ?? break
 +        match d.exprs[e] {
 +            .Try { arms, .. } => for a in arms { todo.push(a.body.id) }
++            // `try f()` and `f() ?? x` keep the call's own failure.
++            .FailValue { value, .. } => for c in blood.Walk.children(d.exprs[value.id]) { todo.push(c.to_u64()) }
 +            .Call { .. } => { out.push_str("under$home#$e "); for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) } }
 +            _ => for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) }
 +        }

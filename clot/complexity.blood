@@ -122,8 +122,8 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
             out.push(between(tree, .For, item, source))
             if filter is .Some(cond) { out.push(between(tree, .Filter, end ?? source, cond)) }
         }
-        .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, 1)
-        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, if pass_on { 0 } else { 1 })
+        .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, false)
+        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
         .LetPat { value, otherwise: .Some(other), .. } if !(tree.exprs[other.index()].kind is .Assert { .. }) =>
             out.push(between(tree, .LetElse, value, other))
         .Binary { op: .And, lhs, rhs } => out.push(between(tree, .And, lhs, rhs))
@@ -137,37 +137,54 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
     }
 }
 
-/// Each arm from `free` on is a way out, unless a guarded arm above matches all it does: then the
-/// one way to it is that guard failing, and every guard counts on its own.
-priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, free: u64) {
-    let guarded: Vec<blood.SurfacePatId> = []
-    for i in 0..arms.len() {
-        let pat = arms[i].pat
-        if i >= free && !covered(tree, guarded, pat) { out.push(Decision { choice, within: tree.pats[pat.index()].span }) }
-        if arms[i].guard is .Some(cond) {
-            out.push(gap(tree, .Guard, tree.pats[pat.index()].span.hi, cond))
-            guarded.push(pat)
+/// An arm chooses when two values that every arm above treated alike part at it. Without guards that is
+/// every arm but the last; after a guard fails, an arm may be sure to match, or sure not to.
+/// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
+priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
+    let alike: Vec<Vec<Option<blood.SurfacePatId>>> = [arm_values(tree, arms, passes_on)]
+    for arm in arms {
+        let span = tree.pats[arm.pat.index()].span
+        let rest: Vec<Vec<Option<blood.SurfacePatId>>> = []
+        let parts = false
+        for values in alike {
+            let taken = [v for v in values if takes(tree, arm.pat, v)]
+            let left = [v for v in values if !takes(tree, arm.pat, v)]
+            if !taken.is_empty() && !left.is_empty() { parts = true }
+            if arm.guard is .Some(_) { rest.push(taken) }
+            rest.push(left)
+        }
+        if parts { out.push(Decision { choice, within: span }) }
+        if arm.guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
+        alike = rest
+    }
+}
+
+/// A value for each pattern the arms write, as `A | B` is two, and `.None` for one that no arm names.
+priv fn arm_values(tree: blood.Surface, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<Option<blood.SurfacePatId>> {
+    let out: Vec<Option<blood.SurfacePatId>> = if passes_on { [.None] } else { [] }
+    for arm in arms {
+        match tree.pats[arm.pat.index()].kind {
+            .Or { alts } => for alt in alts { out.push(.Some(alt)) }
+            _ => out.push(if matches_anything(tree, arm.pat) { .None } else { .Some(arm.pat) })
         }
     }
+    out
 }
 
-priv fn covered(tree: blood.Surface, by: [blood.SurfacePatId], pat: blood.SurfacePatId) -> bool {
-    if tree.pats[pat.index()].kind is .Or { alts } {
-        return for alt in alts { if !covered(tree, by, alt) { break false } } else { true }
-    }
-    for wide in by { if covers(tree, wide, pat) { break true } } else { false }
+priv fn takes(tree: blood.Surface, pat: blood.SurfacePatId, value: Option<blood.SurfacePatId>) -> bool {
+    if value is .Some(v) { covers(tree, pat, v) } else { matches_anything(tree, pat) }
 }
 
-/// Whether `wide` matches all that `pat` does, as far as the two are written: one variant may be
-/// spelled `.Some` and `Option.Some`, so only its last word is compared.
+/// Whether `wide` matches all that `pat` does, as far as the two are written.
 priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pat: blood.SurfacePatId) -> bool {
     if matches_anything(tree, wide) { return true }
     match (tree.pats[wide.index()].kind, tree.pats[pat.index()].kind) {
-        (.Or { alts }, _) => covered(tree, alts, pat)
+        (_, .Or { alts }) => for alt in alts { if !covers(tree, wide, alt) { break false } } else { true }
+        (.Or { alts }, _) => for alt in alts { if covers(tree, alt, pat) { break true } } else { false }
         (.Name { path: a }, .Name { path: b }) => a == b
         (.Lit { spelling: a }, .Lit { spelling: b }) => a == b
         (.Tuple { items: a }, .Tuple { items: b }) => covers_each(tree, a, b)
-        (.Variant { path: a, fields: wides, .. }, .Variant { path: b, fields, .. }) => last_word(a) == last_word(b) && covers_fields(tree, wides, fields)
+        (.Variant { path: a, fields: wides, .. }, .Variant { path: b, fields, .. }) => same_variant(a, b) && covers_fields(tree, wides, fields)
         _ => false
     }
 }
@@ -193,9 +210,11 @@ priv fn matches_anything(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
     }
 }
 
-priv fn last_word(path: str) -> str {
-    let after = try { std.text.rsplit_once(path, ".")?.after } catch { NotFound { .. } => path }
-    after.clone()
+/// Whether two paths may name one variant, which can be spelled `.Some`, `Option.Some` or in full.
+priv fn same_variant(a: str, b: str) -> bool { a == b || ends_in(a, b) || ends_in(b, a) }
+
+priv fn ends_in(path: str, tail: str) -> bool {
+    path.ends_with(tail) && (tail.starts_with(".") || path.len() > tail.len() && path.byte(path.len() - tail.len() - 1) == '.')
 }
 
 /// `f()?` ends at its `?`. A call written `f() catch { .. }` parses to the same node with no `?`

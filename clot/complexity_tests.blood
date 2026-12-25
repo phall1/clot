@@ -41,28 +41,38 @@ test "a call that may fail adds one however it is written" {
     assert score("with_timeout(a) { b }")? == 2
 }
 
-test "a handler adds one for each arm after the first" {
+test "a handler adds one for each arm before the last" {
     assert score("try { a()? } catch { _ => b }")? == 2
     assert score("try { a()? } catch { A => b, _ => c }")? == 3
     assert score("try { a()? } catch { A => b, _ => ? }")? == 3
     assert score("try { a()? } catch { A if d => b, _ => c }")? == 4
 }
 
-test "a match adds one for each arm after the first and one for each guard" {
+test "a match adds one for each arm before the last and one for each guard" {
     assert score("match a { _ => b }")? == 1
     assert score("match a { .B => b, .C => c, _ => d }")? == 3
     assert score("match a { .B | .C => b, _ => d }")? == 2
     assert score("match a { .B(x) if x => b, _ => d }")? == 3
 }
 
-test "an arm only a failed guard can reach adds nothing of its own" {
+test "an arm adds nothing when guards above it leave no choice" {
     assert score("match a { x if x > 1 => b, x if x > 0 => c, _ => d }")? == 3
     assert score("match a { .B(x) if x => b, .B(y) => c, _ => d }")? == 3
     assert score("match a { .B(1) if x => b, .B(y) => c, _ => d }")? == 4
-    assert score("match a { A.B { x, y } if x => b, .B { x: 1, .. } => c, _ => d }")? == 3
+    assert score("match a { A.B { x, y } if x => b, .B { x: 1, .. } => c, _ => d }")? == 4
+    assert score("match a { A.B { x, .. } if x => b, .B { y, .. } => c, _ => d }")? == 3
     assert score("match a { A.B { x: 1, .. } if x => b, .B { y, .. } => c, _ => d }")? == 4
-    assert score("match a { (.B | .C, _) if x => b, (.C, 2) => c, _ => d }")? == 3
+    assert score("match a { (.B | .C, _) if x => b, (.C, 2) => c, _ => d }")? == 4
+    assert score("match a { .B if x => b, .C if y => c, .B | .C => d, _ => e }")? == 5
+    assert score("match a { .B | .C if x => b, .B => c, .C => d, _ => e }")? == 4
+    assert score("match a { .B | .C if x => b, y if z => c, .B => d, _ => e }")? == 5
+    assert score("match a { .Ok(x) => b, .Err(x) if x => c, .Err(x) => d }")? == 3
+    assert score("match a { .B if x => b, .B => c, .C if y => d, .C => e }")? == 4
+    assert score("try { a()? } catch { e if d => b, A => c, _ => ? }")? == 4
+    assert score("match a { x if x > 1 => b, .C => c, .D => d, _ => e }")? == 4
     assert score("match a { .B if x => b, .B | .C => c, _ => d }")? == 4
+    assert score("match a { X.B if x => b, Option.B => c, _ => d }")? == 4
+    assert score("match a { a.X.B if x => b, X.B => c, _ => d }")? == 3
     assert score("match a { MAX if x => b, MAX => c, _ => d }")? == 3
     assert score("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }")? == 4
 }

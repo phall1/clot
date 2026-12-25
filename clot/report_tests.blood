@@ -6,7 +6,7 @@ priv fn scanned(source: str) -> File fails { blood.Rejected } { File { path: "a.
 
 test "an explanation underlines each token that adds one" {
     let file = scanned(SOURCE)?
-    std.test.assert_eq("explained", render_explained(file, file.functions[1]), "a.f scores 5: 1, plus 1 `?`, 1 match arm, 1 `if`, 1 `&&`\n --> a.blood:4:4\n      |\n    5 | \tif n > 1 && h(\"é\")? { g() }\n      | \t^^       ^^       ^ +3\n    6 |     match n { 1 => 2, _ => 3 }\n      |                       ^ +1\n")
+    std.test.assert_eq("explained", render_explained(file, file.functions[1]), "a.f scores 5: 1, plus 1 `?`, 1 match arm, 1 `if`, 1 `&&`\n --> a.blood:4:4\n      |\n    5 | \tif n > 1 && h(\"é\")? { g() }\n      | \t^^       ^^       ^ +3\n    6 |     match n { 1 => 2, _ => 3 }\n      |               ^ +1\n")
 }
 
 test "a rare score says how rare" {
