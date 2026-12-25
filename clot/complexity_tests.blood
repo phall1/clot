@@ -285,6 +285,12 @@ priv fn Draft.match_on_guards(mut d: Draft, mut t: std.Tape, from: u64, depth: u
     end
 }
 
+priv fn random_function(name: str, mut t: std.Tape) -> str {
+    let d = Draft { text: "fn $name() {" }
+    let _ = d.statement(mut t, ENTRY, 4)
+    "${d.text}\n}"
+}
+
 test "the score of a random program is the cyclomatic number of its graph" (seed: u64, mut t: std.Tape) {
     let d = Draft { text: "fn f() {" }
     let at = ENTRY
@@ -295,16 +301,37 @@ test "the score of a random program is the cyclomatic number of its graph" (seed
 }
 
 test "every decision lies inside the function it counts for" (seed: u64, mut t: std.Tape) {
-    let source = ""
-    for i in 0..3 {
-        let d = Draft { text: "fn f$i() {" }
-        let _ = d.statement(mut t, ENTRY, 4)
-        source.push("${d.text}\n}\n")
-    }
+    let source = std.text.join([random_function("f$i", mut t) for i in 0..3], "\n")
     for f in parsed(source)? {
-        for d in f.decisions {
-            assert f.body.lo < d.within.lo && d.within.hi <= f.body.hi
-            assert mark(source, d).lo >= d.within.lo
-        }
+        for d in f.decisions { assert f.body.lo < d.within.lo && d.within.hi <= f.body.hi }
     }
+}
+
+/// Whether pattern part `part` matches value `v`: 0 to 2 are `.V0` to `.V2`, and 3 is `_` or a value no arm names.
+priv fn part_takes(part: u64, v: u64) -> bool { part == 3 || part == v }
+
+priv fn part_text(part: u64) -> str { if part == 3 { "_" } else { ".V$part" } }
+
+test "arms over pairs make the choices that every pair of values run through them needs" (seed: u64, mut t: std.Tape) {
+    // Pair `i` is the values `i / 4` and `i % 4`; pairs in one group have been treated alike, and group 0 is gone.
+    let group: Vec<u64> = Vec.filled(16, 1)
+    let (groups, complexity): (u64, u64) = (1, 1)
+    let text = "match a {"
+    for _ in 0..1 + t.pick(6) {
+        let (left, right, guarded) = (t.pick(4), t.pick(4), t.pick(2) == 0)
+        let taken = [i for i in 0..16 if group[i] > 0 && part_takes(left, i / 4) && part_takes(right, i % 4)]
+        if taken.is_empty() { continue }
+        text.push("\n(${part_text(left)}, ${part_text(right)})${if guarded { " if b" } else { "" }} => c")
+        for g in 1..groups + 1 {
+            let here = [i for i in taken if group[i] == g]
+            if here.is_empty() { continue }
+            if here.len() < [i for i in 0..16 if group[i] == g].len() { complexity += 1 }
+            groups += 1
+            for i in here { group[i] = if guarded { groups } else { 0 } }
+        }
+        if guarded { complexity += 1 }
+    }
+    if for g in group { if g > 0 { break true } } else { false } { text.push("\n_ => d") }
+    text.push(" }")
+    std.test.assert_eq(text, score(text)?, complexity)
 }

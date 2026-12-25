@@ -14,6 +14,14 @@ test "a mark inside another is drawn over it" {
     assert render_explained(file, file.functions[0]).ends_with("fn f() { a(b, c()?) catch { _ => 1 } }\n      |          ^~~~~~~~^~ +2\n")
 }
 
+test "a mark is the very word that adds one" (seed: u64, mut t: std.Tape) {
+    let source = random_function("f", mut t)
+    for d in parsed(source)?[0].decisions {
+        let at = mark(source, d)
+        if d.choice.word() is .Some(word) { std.test.assert_eq(source, source[at.lo.to_u64()..at.hi.to_u64()], word) }
+    }
+}
+
 test "a rare score says how rare" {
     let ifs = std.text.join(["if a { b }" for _ in 0..42], "\n")
     let file = scanned("fn f() { $ifs }")?

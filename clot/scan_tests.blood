@@ -1,0 +1,26 @@
+namespace clot
+
+test "a directory gives every module in it, by path, and a path named outright is always read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("a")?
+        std.sys.Fs.create_dir("a/b")?
+        std.sys.Fs.create_dir("a/.git")?
+        for path in ["a/z.blood", "a/b/c.blood", "a/.git/d.blood", "a/package.blood", "a/notes.md"] { std.sys.Fs.write(path, b"fn f() {}".to_vec())? }
+        assert blood_files("a") == ["a/b/c.blood", "a/z.blood"]
+        assert blood_files("a/package.blood") == ["a/package.blood"]
+    }
+}
+
+test "a file that cannot be read or parsed says why and gives no functions" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("good.blood", b"fn f() { a? }".to_vec())?
+        std.sys.Fs.write("bad.blood", b"fn f(".to_vec())?
+        std.sys.Fs.write("bytes.blood", [0xffu8])?
+        let files = scan_files(["good.blood", "bad.blood", "bytes.blood", "gone.blood"])
+        assert [f.functions.len() for f in files] == [1, 0, 0, 0]
+        assert files[0].problem is .None
+        assert (files[1].problem ?? "").starts_with("byte ")
+        assert files[2].problem == .Some("not UTF-8")
+        assert files[3].problem is .Some(_)
+    }
+}

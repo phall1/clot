@@ -1,0 +1,75 @@
+164114 functions, 93439 outside tests
+
+50.0% score at most 3
+75.0% score at most 8
+90.0% score at most 16
+95.0% score at most 25
+99.0% score at most 59
+99.9% score at most 156
+1 in 1000 scores 157 or more
+1 in 100 scores 60 or more
+1 in 50 scores 43 or more
+1 in 20 scores 26 or more
+1 in 10 scores 17 or more
+1288 score over 50, 1 in 72.5
+
+586932 choices
+If          254506 43.4%
+And          76002 12.9%
+Propagate    63664 10.8%
+Arm          62583 10.7%
+Or           53878 9.2%
+For          37304 6.4%
+While        14609 2.5%
+LetElse      11449 2.0%
+Default       6775 1.2%
+Try           3026 0.5%
+Guard         1377 0.2%
+Catch         1296 0.2%
+Caught         267 0.0%
+Filter         175 0.0%
+Racer           18 0.0%
+Timeout          3 0.0%
+14.7% are ones textbook McCabe skips
+
+over 50, by directory
+pkg/bsqlite            4760 functions  140 2.9%
+compiler/drive         3630 functions   77 2.1%
+compiler/check         2932 functions   56 1.9%
+std                   13091 functions   55 0.4%
+compiler/llvm          2670 functions   53 2.0%
+compiler/prove         1232 functions   47 3.8%
+compiler/eval          1692 functions   43 2.5%
+apps/bawk2              915 functions   38 4.2%
+compiler/own           1826 functions   35 1.9%
+compiler/query         2191 functions   35 1.6%
+apps/bjq               1344 functions   33 2.5%
+compiler/lint           944 functions   33 3.5%
+apps/bgrep             1132 functions   30 2.7%
+pkg/grammar             586 functions   28 4.8%
+pkg/ui                 4113 functions   28 0.7%
+pkg/regex               921 functions   25 2.7%
+
+highest
+ 921   897 lines  blood.prove.verify_op_types  474 Propagate, 185 Arm, 166 And
+ 609   806 lines  blood.prove.verify_bir_own_cfg_stats  286 If, 163 And, 68 Or
+ 497  1052 lines  binsec_harness.main  430 And, 53 For, 13 Propagate
+ 480  1002 lines  bawk2.opt_nl_try_extract_one  207 If, 91 Or, 73 And
+ 476   834 lines  bdev.kz_strip_slice  240 If, 171 And, 57 Or
+ 467   922 lines  grammar.compile_schema_node_inner  192 If, 95 Or, 48 And
+ 439  1197 lines  compiler.fl_layout_run_with  156 If, 96 For, 71 Or
+ 404   941 lines  blood.drive.qv2_run_in_resident_body  162 If, 153 And, 28 Or
+ 394   857 lines  bawk2.vm_exec_loop  197 If, 119 And, 68 Arm
+ 355   407 lines  blood.prove.vb_transfer_bin  132 If, 123 And, 59 Arm
+ 342   397 lines  blood.eval.eval_lane_op  228 Propagate, 29 LetElse, 27 For
+ 329   595 lines  blood.drive.parse_verb_operands  132 If, 53 Or, 49 And
+ 318   339 lines  compiler.NativeCode.instruction  147 Propagate, 117 Arm, 38 If
+ 313   779 lines  mermaid.lay_run_dir  177 If, 56 For, 42 And
+ 307  1069 lines  bawk2.run_lower_stack  123 Arm, 103 If, 45 Propagate
+ 291   491 lines  blood.prove.vb_transfer_inst_fast  99 If, 90 And, 57 Arm
+ 284   317 lines  blood.prove.own_cd_fn_tls_reloads_ok  99 If, 62 And, 60 Or
+ 277   527 lines  bawk2.pass4_fold_func  121 If, 75 And, 24 Or
+ 277   314 lines  blood.prove.own_cd_cell_slot_ok  133 If, 57 Or, 42 And
+ 275   365 lines  blood.eval.eval_inst  117 Propagate, 62 Arm, 47 If
+
+13 over 50 are nearly all match arms: blood.intrinsics.id_of 188 blood.intrinsics.row_at 169 compiler.static_reg_name 129 blood.diag_fix 107 compiler.home_push_operands 80 lua.native_info 78 compiler.static_slot_name 65 http.hpack_static_name 62 blood.resolve.seal_expr_tag 60 blood.eval.meta_host_op_by_name 55 blood.eval.meta_op_spec 51 compiler.rt_lo_sym 51 proto.gen.is_keyword 51

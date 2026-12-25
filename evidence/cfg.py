@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Checks clot against the control-flow graphs the Blood checker builds. `cfg.py REPORT.json DUMP [N]`
+"""Checks clot against the control-flow graphs the Blood checker builds. `cfg.py REPORT.json DUMP.. N`
 
-DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
+Each DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
 every graph the checker made for it. Its cyclomatic number is 1 plus, for each decision, its ways
 out beyond the first. The checker's graph is not one-to-one with the source, so these steps undo what
 it adds. None looks at the source or at what clot said.
@@ -32,6 +32,13 @@ TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value tha
 # wrote. `catches` answers for `try`.
 NO_CHOICE = {"letassert", "contract", "try", "provide", "spread"}
 GIVES_VALUE = {"match", "for", "dflt", "try", "provide", "if"}
+# What a choice is, by the expression it is made at; anything else that branches is a "test".
+CLASS = {"match": "arm", "try": "arm", "for": "for", "letelse": "else", "q": "failure", "dflt": "failure", "try1": "failure"}
+CLOT_CLASS = {
+    **dict.fromkeys(("Arm", "Catch"), "arm"), "For": "for", "LetElse": "else",
+    **dict.fromkeys(("Propagate", "Try", "Default", "Caught"), "failure"),
+    **dict.fromkeys(("If", "While", "Filter", "Guard", "And", "Or"), "test"),
+}
 # Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
 RUNTIME = ("scope", "fork", "all", "race", "timeout")
 
@@ -132,14 +139,14 @@ def decisions(blocks, under, guards, stubs):
         if b not in live:
             live.add(b)
             todo += ways_from[b]
-    out = collections.Counter(catches(blocks, live, under))
+    out = collections.Counter({("arm", site): n for site, n in catches(blocks, live, under).items()})
     inner, matches, tests, enters = set(), collections.defaultdict(list), collections.defaultdict(set), collections.defaultdict(list)
     for i, b in enumerate(blocks):
         for t in b.targets:
             enters[t].append(i)
     for b in sorted(live):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
-            out[blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
+            out["failure", blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
             continue
         cleans_up = blocks[b].source in NO_CHOICE and not blocks[b].tests_value
         if blocks[b].source == "provide" and any(blocks[t].site != blocks[b].site for t in ways_from[b]):
@@ -169,7 +176,7 @@ def decisions(blocks, under, guards, stubs):
             else:
                 ways.add(settle(blocks, at) or at)
         # `if match a { .. } { .. }` chooses twice at the `match`: which value, then what to do with it.
-        site = blocks[b].site + "'" * blocks[b].tests_value
+        site = ("test" if blocks[b].tests_value else CLASS.get(blocks[b].source, "test"), blocks[b].site + "'" * blocks[b].tests_value)
         landed = {lands(blocks, w, blocks[b].site) for w in ways}
         matches[site].append(landed)
         if blocks[b].source == "match":
@@ -182,7 +189,7 @@ def decisions(blocks, under, guards, stubs):
         if more > 0:
             # A guard copied for `A | B` fails to a different arm from each copy. That is one choice,
             # however many conditions the guard has.
-            after_copies[str(set.union(*choices) - set.intersection(*choices)) if out[site] else site] = more
+            after_copies["arm", str(set.union(*choices) - set.intersection(*choices)) if out[site] else site[1]] = more
     out.update(after_copies)
     return out
 
@@ -234,10 +241,10 @@ def graphs(text, kinds):
             yield [Block(kinds, *m) for m in BLOCK.findall(body)], [int(s) for s in stubs.split()]
 
 
-def dumped(path):
-    """Each checked definition of a dump once: its file, name, expression kinds and graphs."""
+def dumped(paths):
+    """Each checked definition of the dumps once: its file, name, expression kinds and graphs."""
     seen = set()
-    for line in open(path, errors="replace"):
+    for line in (line for path in paths for line in open(path, errors="replace")):
         at = line.find("CXD\t")
         if at < 0 or line[at + 4] == "-" or line[-1] != "\n":  # a type or a constant has no body
             continue
@@ -259,7 +266,7 @@ def slugs(owner):
 
 
 def main():
-    alone = {(file, name) for file, name, _, _ in dumped(sys.argv[2])}
+    alone = {(file, name) for file, name, _, _ in dumped(sys.argv[2:-1])}
     functions = collections.defaultdict(list)
     for f in json.load(open(sys.argv[1]))["functions"]:
         name = f["name"]
@@ -271,9 +278,9 @@ def main():
             # A layer's method and a function may share a name; the layer comes first.
             functions[f["file"], name.rsplit(".", 1)[0]].append(functions[f["file"], name].pop())
         functions[f["file"], name].append(f)
-    skipped, layers = collections.Counter(), 0
-    results = collections.defaultdict(list)
-    for file, name, nodes, text in dumped(sys.argv[2]):
+    skipped, layers, equal, compared = collections.defaultdict(list), 0, 0, 0
+    differ = []
+    for file, name, nodes, text in dumped(sys.argv[2:-1]):
         kinds, under, guards = {}, {}, set()
         for kind, site in (n.split("#") for n in nodes.split()):
             if kind.startswith("under"):
@@ -282,25 +289,33 @@ def main():
                 guards.add((kind[5:], site))
             else:
                 kinds[site] = kind
-        hits = functions.get((file, name))
-        why = "derived, so nobody wrote it" if not hits else next((k for k in RUNTIME if k in kinds.values()), None)
+        hits = functions.pop((file, name), None)
+        said = collections.Counter(d["choice"].split(".")[1] for f in hits or () for d in f["decisions"])
+        why = "no function of that name in the source" if not hits else next((k for k in RUNTIME if k in kinds.values()), None)
         if why:
-            skipped[why] += 1
+            skipped[why].append((sum(said.values()), file, name))
             continue
         found = [decisions(blocks, under, guards, stubs) for blocks, stubs in graphs(text, kinds)]
         layers += sum(hidden(blocks) for blocks, _ in graphs(text, kinds))
         # A closure in a `defer` is copied with it, whole graph and all.
         sites = {site: max(d[site] for d in found) for site in set().union(*found)}
-        got, said = sum(sites.values()), sum(f["complexity"] - 1 for f in hits)
-        results[got - said].append((file, name, said, got, nodes, sites, text))
-    print(f"{len(results[0])} definitions equal, {sum(map(len, results.values())) - len(results[0])} differ")
+        said, got = collections.Counter(), collections.Counter()
+        for f in hits:
+            for d in f["decisions"]:
+                said[CLOT_CLASS[d["choice"].split(".")[1]]] += 1
+        for (kind, _), n in sites.items():
+            got[kind] += n
+        if +said == +got:
+            equal, compared = equal + 1, compared + sum(got.values())
+        else:
+            gap = {k: got[k] - said[k] for k in said | got if got[k] != said[k]}
+            differ.append((len(text), file, name, gap))
+    print(f"{equal} definitions with {compared} choices equal, {len(differ)} differ")
     print(f"{layers} `provide`s hold a layer that can fail to start, which no score shows")
-    for why, n in skipped.most_common():
-        print(f"{n} skipped: {why}")
-    for k, rows in results.items():
-        if k != 0:
-            for row in sorted(rows, key=lambda r: len(r[-1]))[: int(sys.argv[3]) if len(sys.argv) > 3 else 5]:
-                print(f"{k:+}", *row, sep="\t")
+    for why, rows in sorted(skipped.items()):
+        print(f"{len(rows)} definitions with {sum(r[0] for r in rows)} choices skipped: {why}")
+    for _, file, name, gap in sorted(differ, key=lambda r: r[0])[: int(sys.argv[-1])]:
+        print(file, name, gap, sep="\t")
 
 
 if __name__ == "__main__":
