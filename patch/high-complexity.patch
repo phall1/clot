@@ -1,0 +1,431 @@
+diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
+new file mode 100644
+index 00000000..e3b9d8c2
+--- /dev/null
++++ b/compiler/lint/complexity.blood
+@@ -0,0 +1,293 @@
++/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
++/// go besides the first at every point the body chooses. The checker refuses a call that can fail
++/// without a `?`, `??`, `try` or `catch` at the call, so the tree shows every such choice.
++namespace blood.lint
++
++/// A construct that chooses where control goes next.
++@derive(Eq, Copy, Show)
++pub enum Choice { If, While, For, Filter, Arm, Guard, LetElse, And, Or, Default, Propagate, Try, Timeout, Caught, Catch, Racer }
++
++/// One way control can go besides the first. The token that adds it is the first [[Choice.word]] in
++/// `within`; a choice with no word of its own is the whole region.
++@derive(Copy)
++pub struct Decision { pub choice: Choice, pub within: blood.TextSpan }
++
++pub fn Choice.word(c: Choice) -> Option<str> {
++    match c {
++        .If | .Guard | .Filter => .Some("if")
++        .While => .Some("while")
++        .For => .Some("for")
++        .LetElse => .Some("else")
++        .And => .Some("&&")
++        .Or => .Some("||")
++        .Default => .Some("??")
++        .Propagate => .Some("?")
++        .Try => .Some("try")
++        .Timeout => .Some("with_timeout")
++        .Arm | .Caught | .Catch | .Racer => .None
++    }
++}
++
++pub struct Function { pub name: str, pub span: blood.TextSpan, pub body: blood.TextSpan, pub decisions: Vec<Decision> }
++
++pub fn Function.complexity(f: Function) -> u64 { f.decisions.len() + 1 }
++
++/// Every function and test in a parsed file, in source order. A `const`, a contract and a default
++/// value are expressions with no name to report and no path a caller can take, so they are left out.
++pub fn functions(source: str, tree: blood.Surface) -> Vec<Function> {
++    let out: Vec<Function> = []
++    for item in tree.items {
++        push_function(mut out, tree, item, blood.surface_binding(tree, item))
++        let owner = owner_name(source, tree, item)
++        for id in members(item) {
++            let member = tree.members[id.index()]
++            push_function(mut out, tree, member, "$owner.${member.name}")
++        }
++    }
++    out
++}
++
++priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, name: str) {
++    let body = match item.kind { .Fn { body, .. } | .Test { body, .. } => body, _ => return }
++    out.push(Function { name: name.clone(), span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
++}
++
++priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
++    match item.kind {
++        .Trait { members, .. } | .Service { members, .. } | .Layer { members, .. } | .Impl { members, .. } => members.clone()
++        _ => []
++    }
++}
++
++priv fn owner_name(source: str, tree: blood.Surface, item: blood.SurfaceItem) -> str {
++    let .Impl { trait_ty, for_ty, .. } = item.kind else { return blood.surface_binding(tree, item) }
++    let (of, on) = (tree.types[trait_ty.index()].span, tree.types[for_ty.index()].span)
++    "${item.ns}.${source[of.lo.to_u64()..of.hi.to_u64()]}_for_${source[on.lo.to_u64()..on.hi.to_u64()]}"
++}
++
++/// Every decision under `body`, inner before outer. The parser pushes a node after its children and
++/// never abandons one, so a body is the run of the arena that ends at its root.
++pub fn decisions(tree: blood.Surface, body: blood.SurfaceExprId) -> Vec<Decision> {
++    let last = body.index()
++    let first = last
++    while first > 0 && tree.exprs[first - 1].span.lo >= tree.exprs[last].span.lo { first -= 1 }
++    let quotes = [e.span for e in tree.exprs[first..last + 1] if e.kind is .Quote { .. }]
++    let generators = if quotes.is_empty() { [] } else { generator_spans(tree) }
++    let out: Vec<Decision> = []
++    for e in tree.exprs[first..last + 1] {
++        if enclosing(quotes, e.span) == enclosing(generators, e.span) { push_choices(mut out, tree, e) }
++    }
++    out
++}
++
++/// How many of `spans` hold `at`. A `quote` is code the definition returns, not code it runs; the
++/// generators spliced into it do run. The two alternate as they nest, so code runs exactly when it
++/// sits in as many generators as quotes.
++priv fn enclosing(spans: Vec<blood.TextSpan>, at: blood.TextSpan) -> u64 {
++    let n: u64 = 0
++    for s in spans { if s.lo <= at.lo && at.hi <= s.hi { n += 1 } }
++    n
++}
++
++/// Every generator spliced into a quote, wherever a template takes one.
++priv fn generator_spans(tree: blood.Surface) -> Vec<blood.TextSpan> {
++    let ids: Vec<blood.SurfaceExprId> = []
++    for e in tree.exprs {
++        match e.kind {
++            .Splice { expr } | .SpliceList { expr } | .SpliceField { name: expr, .. } => ids.push(expr)
++            .QuoteMatch { arms, .. } => for a in arms { if a is .Splice { expr } { ids.push(expr) } }
++            _ => ()
++        }
++    }
++    for t in tree.types { if t.kind is .Splice { expr } { ids.push(expr) } }
++    for p in tree.pats {
++        match p.kind {
++            .Splice { expr } => ids.push(expr)
++            .QuoteVariant { owner, variant, .. } => {
++                ids.push(owner)
++                if variant is .Some(expr) { ids.push(expr) }
++            }
++            _ => ()
++        }
++    }
++    [tree.exprs[id.index()].span for id in ids]
++}
++
++priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++    match e.kind {
++        .If { cond, .. } => out.push(gap(tree, .If, e.span.lo, cond))
++        .While { cond, .. } => out.push(gap(tree, .While, e.span.lo, cond))
++        .For { start, .. } => out.push(gap(tree, .For, e.span.lo, start))
++        .Comprehension { item, source, end, filter, .. } => {
++            out.push(between(tree, .For, item, source))
++            if filter is .Some(cond) { out.push(between(tree, .Filter, end ?? source, cond)) }
++        }
++        .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, false)
++        .LetPat { value, otherwise: .Some(other), .. } if !(tree.exprs[other.index()].kind is .Assert { .. }) =>
++            out.push(between(tree, .LetElse, value, other))
++        .Binary { op: .And, lhs, rhs } => out.push(between(tree, .And, lhs, rhs))
++        .Binary { op: .Or, lhs, rhs } => out.push(between(tree, .Or, lhs, rhs))
++        _ => push_failures(mut out, tree, e)
++    }
++}
++
++/// The ways out of a call that may fail, run late or lose a race.
++priv fn push_failures(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++    match e.kind {
++        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
++        .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
++        .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
++        .TryResult { operand } if !(tree.exprs[operand.index()].kind is .Block { .. }) => out.push(gap(tree, .Try, e.span.lo, operand))
++        .WithTimeout { duration, .. } => out.push(gap(tree, .Timeout, e.span.lo, duration))
++        .Race { arms, .. } => for arm in arms[1..] { out.push(Decision { choice: .Racer, within: tree.exprs[arm.index()].span }) }
++        _ => ()
++    }
++}
++
++/// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
++priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
++    let guarded = for arm in arms { if arm.guard is .Some(_) { break true } } else { false }
++    let choosing = if guarded { choosing_arms(tree, choice, arms, passes_on) } else { [passes_on || i + 1 < arms.len() for i in 0..arms.len()] }
++    for i in 0..arms.len() {
++        let span = tree.pats[arms[i].pat.index()].span
++        if choosing[i] { out.push(Decision { choice, within: span }) }
++        if arms[i].guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
++    }
++}
++
++/// An arm chooses when two values that every arm above treated alike part at it. Without guards, each
++/// arm but the last does; after a guard fails, an arm may be sure to match, or sure not to.
++priv fn choosing_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<bool> {
++    let alike: Vec<Vec<Option<blood.SurfacePatId>>> = [arm_values(tree, arms, passes_on)]
++    let out: Vec<bool> = []
++    for arm in arms {
++        let taken = [[v for v in values if takes(tree, choice, arm.pat, v)] for values in alike]
++        let left = [[v for v in values if !takes(tree, choice, arm.pat, v)] for values in alike]
++        out.push(for i in 0..alike.len() { if !taken[i].is_empty() && !left[i].is_empty() { break true } } else { false })
++        if arm.guard is .Some(_) { left.append_move(move taken) }
++        left.retain { values => !values.is_empty() }
++        alike = left
++    }
++    out
++}
++
++/// A value for each pattern the arms write, as `A | B` is two, and `.None` for one that no arm names.
++priv fn arm_values(tree: blood.Surface, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<Option<blood.SurfacePatId>> {
++    let out: Vec<Option<blood.SurfacePatId>> = if passes_on { [.None] } else { [] }
++    for arm in arms {
++        match tree.pats[arm.pat.index()].kind {
++            .Or { alts } => for alt in alts { out.push(.Some(alt)) }
++            _ => out.push(if is_plain(tree, arm.pat) { .None } else { .Some(arm.pat) })
++        }
++    }
++    out
++}
++
++/// Whether an arm's pattern matches `value`. In a `catch`, a struct names one error among several.
++priv fn takes(tree: blood.Surface, choice: Choice, pat: blood.SurfacePatId, value: Option<blood.SurfacePatId>) -> bool {
++    if value is .Some(v) { return covers(tree, pat, v) }
++    if choice is .Catch { is_plain(tree, pat) } else { matches_anything(tree, pat) }
++}
++
++/// Whether `wide` matches all that `pat` does, as far as the two are written.
++priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pat: blood.SurfacePatId) -> bool {
++    if is_plain(tree, wide) { return true }
++    match (tree.pats[wide.index()].kind, tree.pats[pat.index()].kind) {
++        (_, .Or { alts }) => for alt in alts { if !covers(tree, wide, alt) { break false } } else { true }
++        (.Or { alts }, _) => for alt in alts { if covers(tree, alt, pat) { break true } } else { false }
++        (.Name { path: a }, .Name { path: b }) => a == b
++        (.Lit { spelling: a }, .Lit { spelling: b }) => a == b
++        (.Tuple { items: a }, .Tuple { items: b }) => covers_each(tree, a, b)
++        (.Variant { path: a, fields: wides, .. }, .Variant { path: b, fields, .. }) => same_variant(a, b) && covers_fields(tree, wides, fields)
++        _ => matches_anything(tree, wide)
++    }
++}
++
++priv fn covers_each(tree: blood.Surface, wides: [blood.SurfacePatId], pats: [blood.SurfacePatId]) -> bool {
++    for i in 0..wides.len() { if !covers(tree, wides[i], pats[i]) { break false } } else { true }
++}
++
++priv fn covers_fields(tree: blood.Surface, wides: [blood.SurfacePatField], fields: [blood.SurfacePatField]) -> bool {
++    for wide in wides { if !covers_field(tree, wide, fields) { break false } } else { true }
++}
++
++priv fn covers_field(tree: blood.Surface, wide: blood.SurfacePatField, fields: [blood.SurfacePatField]) -> bool {
++    for field in fields { if field.name == wide.name { break covers(tree, wide.pat, field.pat) } } else { matches_anything(tree, wide.pat) }
++}
++
++/// Whether a pattern can never fail: `_`, a new name, or a tuple or struct of such patterns.
++priv fn matches_anything(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
++    match tree.pats[pat.index()].kind {
++        .Tuple { items } => for item in items { if !matches_anything(tree, item) { break false } } else { true }
++        .Variant { path, fields, braced: true, .. } if names_struct(path) => for f in fields { if !matches_anything(tree, f.pat) { break false } } else { true }
++        _ => is_plain(tree, pat)
++    }
++}
++
++/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
++priv fn is_plain(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
++    match tree.pats[pat.index()].kind {
++        .Wildcard => true
++        .Name { path } => !path.contains(".") && !is_capital(path.byte(0))
++        _ => false
++    }
++}
++
++/// A struct is named after a namespace, in lower case; a variant after its type, or after nothing.
++priv fn names_struct(path: str) -> bool {
++    let (owner, word): (u64, u64) = (0, 0)
++    for i in 0..path.len() { if path.byte(i) == '.' { owner = word; word = i + 1 } }
++    word == 0 || word > 1 && !is_capital(path.byte(owner))
++}
++
++priv fn is_capital(c: u8) -> bool { c >= 'A' && c <= 'Z' }
++
++/// Whether two paths may name one variant, which can be spelled `.Some`, `Option.Some` or in full.
++priv fn same_variant(a: str, b: str) -> bool { a == b || ends_in(a, b) || ends_in(b, a) }
++
++priv fn ends_in(path: str, tail: str) -> bool {
++    path.ends_with(tail) && (tail.starts_with(".") || path.len() > tail.len() && path.byte(path.len() - tail.len() - 1) == '.')
++}
++
++/// `f()?` ends at its `?`. A call written `f() catch { .. }` parses to the same node with no `?`
++/// of its own, so the call is the mark.
++priv fn failure(operand: blood.TextSpan, hi: u32) -> Decision {
++    if operand.hi == hi { return Decision { choice: .Caught, within: operand } }
++    Decision { choice: .Propagate, within: blood.TextSpan { lo: operand.hi, hi } }
++}
++
++/// The choice whose word sits between byte `lo` and `next`.
++priv fn gap(tree: blood.Surface, choice: Choice, lo: u32, next: blood.SurfaceExprId) -> Decision {
++    Decision { choice, within: blood.TextSpan { lo, hi: tree.exprs[next.index()].span.lo } }
++}
++
++priv fn between(tree: blood.Surface, choice: Choice, left: blood.SurfaceExprId, right: blood.SurfaceExprId) -> Decision {
++    gap(tree, choice, tree.exprs[left.index()].span.hi, right)
++}
++
++priv const CHOICES: [Choice; 16] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
++
++priv fn Choice.count_text(c: Choice, n: u64) -> str {
++    let noun = match c {
++        .Arm => "match arm"
++        .Catch => "catch arm"
++        .Caught => "caught call"
++        .Guard => "guard"
++        .Filter => "filter"
++        .Racer => "race arm"
++        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
++    }
++    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
++}
++
++/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
++pub fn breakdown(decisions: [Decision]) -> str {
++    let tally: Vec<(u64, Choice)> = []
++    for c in CHOICES {
++        let n: u64 = 0
++        for d in decisions { if d.choice == c { n += 1 } }
++        if n > 0 { tally.push((n, c)) }
++    }
++    tally.sort_by { a, b => b.0.cmp(a.0) }
++    std.text.join([c.count_text(n) for (n, c) in tally], ", ")
++}
+diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
+index 42ff3f0f..8b0da150 100644
+--- a/compiler/lint/fixable_tests.blood
++++ b/compiler/lint/fixable_tests.blood
+@@ -100,10 +100,10 @@ test "separates rewrite availability from CLI fix support across every rule" {
+             assert !json.contains("\"fixable\":true")
+         }
+     }
+-    assert RULE_META.len() == 61
++    assert RULE_META.len() == 62
+     assert expr_count == 4
+     assert decl_count == 1
+-    assert none_count == 56
++    assert none_count == 57
+     assert expr_count + decl_count + none_count == RULE_META.len()
+     let gated = finding_for_fix_check(RuleId.NeedlessClone, Severity.Advice, blood.Site.Expr { id: 0 })
+     assert LintFinding.fix_availability(gated) is .None
+diff --git a/compiler/lint/high_complexity_tests.blood b/compiler/lint/high_complexity_tests.blood
+new file mode 100644
+index 00000000..3832b55c
+--- /dev/null
++++ b/compiler/lint/high_complexity_tests.blood
+@@ -0,0 +1,33 @@
++/// Tests for `HighComplexity` (`rules/high_complexity.blood`) and the count beneath it.
++namespace blood.lint
++
++priv fn complexity_lint(src: str, target: u32) -> LintReport fails { blood.Rejected, blood.Unsupported } {
++    lint(LintSubject { source: src.clone(), ..snippet_subject_as(src, target, .Sealed)? }, LintConfig.empty())
++}
++
++/// `n` choices, one `if` each.
++priv fn ifs(n: u64) -> str { std.text.join(["if x { () }" for _ in 0..n], "\n") }
++
++test "lint HighComplexity is advice under its own code" {
++    assert RuleId.from_code("high_complexity") is .Some(r) && r.eq(.HighComplexity)
++    assert rule_meta(.HighComplexity).severity is .Advice
++}
++
++test "lint HighComplexity reports a body only once it scores over 50" {
++    assert complexity_lint("fn f(x: bool) { ${ifs(49)} }", 0)?.count_rule(.HighComplexity) == 0
++    let rep = complexity_lint("fn f(x: bool) { ${ifs(50)} }", 0)?
++    assert rep.count_rule(.HighComplexity) == 1
++    assert rep.findings[0].message == "`f` has cyclomatic complexity 51: 1, plus 50 `if`"
++}
++
++test "lint HighComplexity judges each method of an impl alone" {
++    let src = "trait T { fn a(x: bool); fn b(x: bool); }\nstruct S {}\nimpl T for S { fn a(x: bool) { ${ifs(40)} } fn b(x: bool) { ${ifs(51)} } }"
++    let rep = complexity_lint(src, 2)?
++    assert rep.count_rule(.HighComplexity) == 1
++    assert rep.findings[0].message.contains("T_for_S.b`")
++}
++
++test "lint HighComplexity leaves out the branches of a quoted template" {
++    let tree = blood.parse("fn f() { quote { ${ifs(3)} } }")?
++    assert functions("", tree)[0].complexity() == 1
++}
+diff --git a/compiler/lint/rules.blood b/compiler/lint/rules.blood
+index 39523bb7..98051fda 100644
+--- a/compiler/lint/rules.blood
++++ b/compiler/lint/rules.blood
+@@ -284,6 +284,7 @@ priv fn lint_core(subject: LintSubject, cfg: LintConfig, intrinsic_only: bool) -
+         || rule_on(allowed_mask, RuleId.UiEmptyButtonBox)
+     if rule_on(allowed_mask, RuleId.UnsafeTextPushByte) { check_unsafe_text_push_byte(subject, mut out) }
+     if rule_on(allowed_mask, RuleId.SilentTryDiscard) { check_silent_try_discard(subject, mut out) }
++    if rule_on(allowed_mask, .HighComplexity) { check_high_complexity(subject, mut out) }
+     if subject.visibility is Visibility.Public { check_std_naming(subject, allowed_mask, cfg.lexicon, mut out) }
+     if rule_on(allowed_mask, RuleId.CheckedArithInWrapHelper)
+         || rule_on(allowed_mask, RuleId.LoopTransientBuffer)
+diff --git a/compiler/lint/rules/high_complexity.blood b/compiler/lint/rules/high_complexity.blood
+new file mode 100644
+index 00000000..be1261a9
+--- /dev/null
++++ b/compiler/lint/rules/high_complexity.blood
+@@ -0,0 +1,17 @@
++/// `HighComplexity`: a body with more ways through it than all but the rarest of Blood's own.
++namespace blood.lint
++
++/// The 1 in 73 functions above this took 1 in 10 of the small fixes that followed v0.0.22.
++priv const MAX_COMPLEXITY: u64 = 50
++
++priv fn check_high_complexity(subject: LintSubject, mut out: LintReport) {
++    // Every choice has an expression of its own, so a body this short is not worth parsing.
++    if subject.def.exprs.len() < MAX_COMPLEXITY || subject.source.is_empty() { return }
++    let tree = try { blood.parse(subject.source)? } catch { blood.Rejected { .. } => return }
++    for f in functions(subject.source, tree) {
++        if f.complexity() <= MAX_COMPLEXITY { continue }
++        flag_finding(mut out, .HighComplexity, subject.def_name, .Whole,
++            "`${f.name}` has cyclomatic complexity ${f.complexity()}: 1, plus ${breakdown(f.decisions)}",
++            "give a step its own function, or join match arms that do the same with `|`; over $MAX_COMPLEXITY is reported")
++    }
++}
+diff --git a/compiler/lint/types.blood b/compiler/lint/types.blood
+index eb7bf169..c56559b0 100644
+--- a/compiler/lint/types.blood
++++ b/compiler/lint/types.blood
+@@ -30,6 +30,7 @@ pub enum RuleId {
+     ManualForElse, IndexedForMut, UnusedFails,
+     UiPairedOpenEnd, UiHoistedStyle, UiEmptyButtonBox, DeriveOutputConcat,
+     BareInterpAccess,
++    HighComplexity,
+ }
+ 
+ /// Fixed 128-bit bitmask of `RuleId` values indexed by `RuleId.wire_ordinal()` (`0..RULE_MASK_CAP`).
+@@ -90,7 +91,7 @@ priv enum RuleScope { Intrinsic, WholeBranch }
+ priv struct RuleMeta { rule: RuleId, tier: LintTier, severity: Severity, scope: RuleScope = RuleScope.Intrinsic }
+ 
+ /// In `RuleId` order: `rule_meta` indexes it by `wire_ordinal()`, and a test holds the parity.
+-priv const RULE_META: [RuleMeta; 61] = [
++priv const RULE_META: [RuleMeta; 62] = [
+     RuleMeta { rule: RuleId.BoolParamFlag, tier: LintTier.Style, severity: Severity.Advice },
+     RuleMeta { rule: RuleId.UnusedLocal, tier: LintTier.Correctness, severity: Severity.Warning },
+     RuleMeta { rule: RuleId.ShadowedParam, tier: LintTier.Style, severity: Severity.Advice },
+@@ -169,6 +170,7 @@ priv const RULE_META: [RuleMeta; 61] = [
+     RuleMeta { rule: RuleId.UiEmptyButtonBox, tier: LintTier.Style, severity: Severity.Advice },
+     RuleMeta { rule: RuleId.DeriveOutputConcat, tier: LintTier.Style, severity: Severity.Warning },
+     RuleMeta { rule: .BareInterpAccess, tier: .Correctness, severity: .Warning },
++    RuleMeta { rule: .HighComplexity, tier: .Style, severity: .Advice },
+ ]
+ 
+ @inline
+diff --git a/docs/blood-style.md b/docs/blood-style.md
+index 6e1682f6..9c15dcb2 100644
+--- a/docs/blood-style.md
++++ b/docs/blood-style.md
+@@ -226,6 +226,7 @@ Never invent 2–4 letter Hungarian/file-scope prefixes (`osw_`, `osh_`, `ohx_`)
+ | `remove_front_in_loop` (advice) | `Vec.remove(0)` in loop is `O(n^2)`; index, drain back, `swap_remove(0)`, or ring buffer. |
+ | `swappable_str_params` (advice) | 4+ consecutive non-`mut` `str` params (excluding `mut out`); group in struct/newtype. |
+ | `redundant_is_before_match` (advice) | `if x is .Variant { match x }` with no `else`/intervening statement; bind in `is` or match once. |
++| `high_complexity` (advice) | A body scores over 50 for cyclomatic complexity (1 in 73 functions here); give a step its own function, or join same-bodied arms with `\|`. |
+ 
+ No formatting/size lints (`compiler/print/` owns formatting); never lint function/param/file length. Fix the root: add the missing primitive/type guard first, then migrate callers.
+ 

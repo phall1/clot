@@ -219,52 +219,58 @@ priv fn Draft.statement(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) ->
             d.edges.push((last, head))
             d.after(head)
         }
-        7 => {
-            let end = d.nodes
-            d.nodes += 1
-            d.say("match a {")
-            // Where control stands with `.V0`, `.V1` and `.V2`: not told apart yet, past a guard that failed, or gone.
-            let held: Vec<Option<u64>> = [.Some(from), .Some(from), .Some(from)]
-            for _ in 0..t.pick(6) {
-                let v = t.pick(3)
-                let .Some(at) = held[v] else { continue }
-                d.say("\n.V$v")
-                let guarded = t.pick(2) == 0
-                if guarded { d.say(" if") }
-                let (yes, no) = if guarded { d.condition(mut t, if at == from { d.after(at) } else { at }, 1) } else { (at, at) }
-                held[v] = if guarded { .Some(d.after(no)) } else { .None }
-                d.say(" =>")
-                let last = d.block(mut t, yes, depth - 1)
-                d.edges.push((last, end))
-            }
-            d.say("\n_ =>")
-            let rest = d.after(from)
-            for at in held { if at is .Some(node) && node != from { d.edges.push((node, rest)) } }
-            let last = d.block(mut t, rest, depth - 1)
-            d.edges.push((last, end))
-            d.say(" }")
-            end
-        }
-        _ => {
-            let end = d.nodes
-            d.nodes += 1
-            d.say("match a {")
-            let rest = from
-            for _ in 0..t.pick(3) {
-                d.say("\nx if")
-                let (yes, no) = d.condition(mut t, rest, 1)
-                d.say(" =>")
-                let last = d.block(mut t, yes, depth - 1)
-                d.edges.push((last, end))
-                rest = d.after(no)
-            }
-            d.say("\n_ =>")
-            let last = d.block(mut t, rest, depth - 1)
-            d.edges.push((last, end))
-            d.say(" }")
-            end
-        }
+        7 => d.match_on_variants(mut t, from, depth)
+        _ => d.match_on_guards(mut t, from, depth)
     }
+}
+
+/// Writes a `match` whose arms name variants, some of them guarded and named again below.
+priv fn Draft.match_on_variants(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) -> u64 {
+    let end = d.nodes
+    d.nodes += 1
+    d.say("match a {")
+    // Where control stands with `.V0`, `.V1` and `.V2`: not told apart yet, past a guard that failed, or gone.
+    let held: Vec<Option<u64>> = [.Some(from), .Some(from), .Some(from)]
+    for _ in 0..t.pick(6) {
+        let v = t.pick(3)
+        let .Some(at) = held[v] else { continue }
+        d.say("\n.V$v")
+        let guarded = t.pick(2) == 0
+        if guarded { d.say(" if") }
+        let (yes, no) = if guarded { d.condition(mut t, if at == from { d.after(at) } else { at }, 1) } else { (at, at) }
+        held[v] = if guarded { .Some(d.after(no)) } else { .None }
+        d.say(" =>")
+        let last = d.block(mut t, yes, depth - 1)
+        d.edges.push((last, end))
+    }
+    d.say("\n_ =>")
+    let rest = d.after(from)
+    for at in held { if at is .Some(node) && node != from { d.edges.push((node, rest)) } }
+    let last = d.block(mut t, rest, depth - 1)
+    d.edges.push((last, end))
+    d.say(" }")
+    end
+}
+
+/// Writes a `match` whose arms are told apart by their guards alone.
+priv fn Draft.match_on_guards(mut d: Draft, mut t: std.Tape, from: u64, depth: u64) -> u64 {
+    let end = d.nodes
+    d.nodes += 1
+    d.say("match a {")
+    let rest = from
+    for _ in 0..t.pick(3) {
+        d.say("\nx if")
+        let (yes, no) = d.condition(mut t, rest, 1)
+        d.say(" =>")
+        let last = d.block(mut t, yes, depth - 1)
+        d.edges.push((last, end))
+        rest = d.after(no)
+    }
+    d.say("\n_ =>")
+    let last = d.block(mut t, rest, depth - 1)
+    d.edges.push((last, end))
+    d.say(" }")
+    end
 }
 
 test "the score of a random program is the cyclomatic number of its graph" (seed: u64, mut t: std.Tape) {
