@@ -39,7 +39,7 @@ pub fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } fai
 }
 
 /// Whether `query` names `f`: its full name, or its last dotted parts.
-priv fn Function.is_named(f: Function, query: str) -> bool { f.name == query || f.name.ends_with(".$query") }
+pub fn Function.is_named(f: Function, query: str) -> bool { f.name == query || f.name.ends_with(".$query") }
 
 priv struct Output { priv text: str, priv code: u8 }
 

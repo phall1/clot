@@ -1,0 +1,36 @@
+namespace clot
+
+priv const SOURCE: str = "namespace a\n\nfn low() { b }\nfn f(n: u64) {\n\tif n > 1 && h(\"é\")? { g() }\n    match n { 1 => 2, _ => 3 }\n}\n"
+
+priv fn scanned(source: str) -> File fails { blood.Rejected } { File { path: "a.blood", source: source.clone(), functions: parsed(source)? } }
+
+test "an explanation underlines each token that adds one" {
+    let file = scanned(SOURCE)?
+    std.test.assert_eq("explained", render_explained(file, file.functions[1]), "a.f scores 5: 1, plus 1 `?`, 1 match arm, 1 `if`, 1 `&&`\n --> a.blood:4:4\n      |\n    5 | \tif n > 1 && h(\"é\")? { g() }\n      | \t^^       ^^       ^ +3\n    6 |     match n { 1 => 2, _ => 3 }\n      |                       ^ +1\n")
+}
+
+test "a rare score says how rare" {
+    let ifs = std.text.join(["if a { b }" for _ in 0..42], "\n")
+    let file = scanned("fn f() { $ifs }")?
+    assert render_explained(file, file.functions[0]).ends_with("= 1 in 50 functions in Blood's own repository scores 43 or more\n")
+}
+
+test "the ranking puts the highest score first and keeps source order between equals" {
+    let files = [scanned("fn a() {}\nfn b() { c()? }\nfn d() {}")?]
+    let ranked = rank(files)
+    assert [r.function for r in ranked] == [1, 0, 2]
+    ranked.truncate(1)
+    std.test.assert_eq("ranking", render_ranking(files, ranked, 3), "    2  b\n       a.blood:2  1 `?`\n1 of 3 functions\n")
+}
+
+test "JSON lists functions above the limit, their decisions in source order, and every problem" {
+    let files = [scanned("fn a() {}\nfn b() { c(d && e)? }")?, File { path: "x.blood", problem: .Some("byte 1: no") }]
+    let text = provide { std.tasks.PoolTasks } { render_json(files, 1) }
+    std.test.assert_eq("json", text, "{\"version\":1,\"functions\":[\n{\"file\":\"a.blood\",\"name\":\"b\",\"line\":2,\"complexity\":3,\"body\":[17,31],\"decisions\":[{\"choice\":\"Choice.And\",\"lo\":23,\"hi\":25,\"line\":2,\"column\":14},{\"choice\":\"Choice.Propagate\",\"lo\":28,\"hi\":29,\"line\":2,\"column\":19}]}\n],\"problems\":[{\"file\":\"x.blood\",\"message\":\"byte 1: no\"}]}\n")
+}
+
+test "a function is found by its full name or its last parts" {
+    let f = parsed("fn a.B.c() {}")?
+    assert f[0].is_named("a.B.c") && f[0].is_named("c") && f[0].is_named("B.c")
+    assert !f[0].is_named("a.B") && !f[0].is_named(".c")
+}

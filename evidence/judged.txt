@@ -1,0 +1,13 @@
+700 pairs; the model was sure of 512, whichever it saw first
+
+tokens           agrees 0.576, 95% 0.531 to 0.618
+lines            agrees 0.474, 95% 0.433 to 0.514
+textbook         agrees 0.389, 95% 0.347 to 0.429
+blood map        agrees 0.388, 95% 0.346 to 0.429
+clot             agrees 0.450, 95% 0.406 to 0.493
+one per match    agrees 0.487, 95% 0.446 to 0.529
+cognitive        agrees 0.461, 95% 0.419 to 0.502
+nesting          agrees 0.514, 95% 0.478 to 0.550
+`?` only         agrees 0.568, 95% 0.536 to 0.601
+clot, `?` twice  agrees 0.492, 95% 0.448 to 0.535
+clot + calls     agrees 0.502, 95% 0.462 to 0.546

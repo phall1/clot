@@ -74,6 +74,9 @@ priv fn pad(n: u64) -> str {
     text
 }
 
+/// How rare a score is: 1 in `.1` functions of Blood v0.0.22 scores at least `.0`.
+priv const RARITY: [(u64, u64); 5] = [(157, 1000), (60, 100), (43, 50), (26, 20), (17, 10)]
+
 /// The function's score, then each line that adds to it with the tokens that do underlined.
 pub fn render_explained(file: File, f: Function) -> str {
     let lines = Lines.of(file.source)
@@ -90,6 +93,9 @@ pub fn render_explained(file: File, f: Function) -> str {
         let start = next
         while next < marks.len() && marks[next].lo.to_u64() < hi { next += 1 }
         out.push("${pad(line)} | ${file.source[lo..hi]}\n      | ${underline(file.source, lo, hi, marks[start..next])} +${next - start}\n")
+    }
+    for (least, one_in) in RARITY {
+        if f.complexity() >= least { out.push("      = 1 in $one_in functions in Blood's own repository scores $least or more\n"); break }
     }
     out
 }
@@ -133,9 +139,10 @@ priv fn json_functions(file: File, max: u64) -> str {
     for f in file.functions {
         if f.complexity() <= max { continue }
         let (line, _) = lines.place(f.span.lo)
+        let decisions = [json_decision(file.source, lines, d) for d in f.decisions]
+        decisions.sort_by_key { d => d.lo }
         rows.push(std.json.encode(JsonFunction {
-            file: file.path.clone(), name: f.name.clone(), line, complexity: f.complexity(), body: [f.body.lo, f.body.hi],
-            decisions: [json_decision(file.source, lines, d) for d in f.decisions],
+            file: file.path.clone(), name: f.name.clone(), line, complexity: f.complexity(), body: [f.body.lo, f.body.hi], decisions,
         }))
     }
     std.text.join(rows, ",\n")
