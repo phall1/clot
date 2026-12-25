@@ -123,11 +123,18 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
             if filter is .Some(cond) { out.push(between(tree, .Filter, end ?? source, cond)) }
         }
         .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, false)
-        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
         .LetPat { value, otherwise: .Some(other), .. } if !(tree.exprs[other.index()].kind is .Assert { .. }) =>
             out.push(between(tree, .LetElse, value, other))
         .Binary { op: .And, lhs, rhs } => out.push(between(tree, .And, lhs, rhs))
         .Binary { op: .Or, lhs, rhs } => out.push(between(tree, .Or, lhs, rhs))
+        _ => push_failures(mut out, tree, e)
+    }
+}
+
+/// The ways out of a call that may fail, run late or lose a race.
+priv fn push_failures(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
+    match e.kind {
+        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
         .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
         .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
         .TryResult { operand } if !(tree.exprs[operand.index()].kind is .Block { .. }) => out.push(gap(tree, .Try, e.span.lo, operand))
@@ -137,31 +144,31 @@ priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surfa
     }
 }
 
-/// An arm chooses when two values that every arm above treated alike part at it. Without guards, each
-/// arm but the last does; after a guard fails, an arm may be sure to match, or sure not to.
 /// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
 priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
-    if for arm in arms { if arm.guard is .Some(_) { break false } } else { true } {
-        let choosing = if passes_on || arms.is_empty() { arms.len() } else { arms.len() - 1 }
-        for arm in arms[..choosing] { out.push(Decision { choice, within: tree.pats[arm.pat.index()].span }) }
-        return
+    let guarded = for arm in arms { if arm.guard is .Some(_) { break true } } else { false }
+    let choosing = if guarded { choosing_arms(tree, choice, arms, passes_on) } else { [passes_on || i + 1 < arms.len() for i in 0..arms.len()] }
+    for i in 0..arms.len() {
+        let span = tree.pats[arms[i].pat.index()].span
+        if choosing[i] { out.push(Decision { choice, within: span }) }
+        if arms[i].guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
     }
+}
+
+/// An arm chooses when two values that every arm above treated alike part at it. Without guards, each
+/// arm but the last does; after a guard fails, an arm may be sure to match, or sure not to.
+priv fn choosing_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<bool> {
     let alike: Vec<Vec<Option<blood.SurfacePatId>>> = [arm_values(tree, arms, passes_on)]
+    let out: Vec<bool> = []
     for arm in arms {
-        let span = tree.pats[arm.pat.index()].span
-        let rest: Vec<Vec<Option<blood.SurfacePatId>>> = []
-        let parts = false
-        for values in alike {
-            let taken = [v for v in values if takes(tree, choice, arm.pat, v)]
-            let left = [v for v in values if !takes(tree, choice, arm.pat, v)]
-            if !taken.is_empty() && !left.is_empty() { parts = true }
-            if !taken.is_empty() && arm.guard is .Some(_) { rest.push(taken) }
-            if !left.is_empty() { rest.push(left) }
-        }
-        if parts { out.push(Decision { choice, within: span }) }
-        if arm.guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
-        alike = rest
+        let taken = [[v for v in values if takes(tree, choice, arm.pat, v)] for values in alike]
+        let left = [[v for v in values if !takes(tree, choice, arm.pat, v)] for values in alike]
+        out.push(for i in 0..alike.len() { if !taken[i].is_empty() && !left[i].is_empty() { break true } } else { false })
+        if arm.guard is .Some(_) { left.append_move(move taken) }
+        left.retain { values => !values.is_empty() }
+        alike = left
     }
+    out
 }
 
 /// A value for each pattern the arms write, as `A | B` is two, and `.None` for one that no arm names.

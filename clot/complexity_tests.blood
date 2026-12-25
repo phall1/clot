@@ -6,109 +6,137 @@ priv fn parsed(source: str) -> Vec<Function> fails { blood.Rejected } { function
 
 priv fn score(body: str) -> u64 fails { blood.Rejected } { parsed("fn f() { $body }")?[0].complexity() }
 
+priv fn expect(cases: [(str, u64)]) needs { std.test.Asserts } fails { blood.Rejected } {
+    for (body, complexity) in cases { std.test.assert_eq(body, score(body)?, complexity) }
+}
+
 test "straight code has one path" {
-    assert score("")? == 1
-    assert score("let a = g(1); a.b(2); return a")? == 1
-    assert score("loop { break }")? == 1
-    assert score("defer close(); { a; b }")? == 1
+    expect([
+        ("", 1),
+        ("let a = g(1); a.b(2); return a", 1),
+        ("loop { break }", 1),
+        ("defer close(); { a; b }", 1),
+    ])?
 }
 
 test "each loop and branch adds one" {
-    assert score("if a { b }")? == 2
-    assert score("if a { b } else { c }")? == 2
-    assert score("if a { b } else if c { d } else { e }")? == 3
-    assert score("while a { b }")? == 2
-    assert score("for a in b { c }")? == 2
-    assert score("for a in b { if a { break 1 } } else { 2 }")? == 3
-    assert score("let a = [b for b in c]")? == 2
-    assert score("let a = [b for b in 0..c if b]")? == 3
+    expect([
+        ("if a { b }", 2),
+        ("if a { b } else { c }", 2),
+        ("if a { b } else if c { d } else { e }", 3),
+        ("while a { b }", 2),
+        ("for a in b { c }", 2),
+        ("for a in b { if a { break 1 } } else { 2 }", 3),
+        ("let a = [b for b in c]", 2),
+        ("let a = [b for b in 0..c if b]", 3),
+    ])?
 }
 
 test "each operator that may skip its right side adds one" {
-    assert score("a && b || c")? == 3
-    assert score("a & b | c")? == 1
-    assert score("a ?? b")? == 2
-    assert score("let .Some(a) = b else { return }")? == 2
-    assert score("let a = |b| { c }")? == 1
+    expect([
+        ("a && b || c", 3),
+        ("a & b | c", 1),
+        ("a ?? b", 2),
+        ("let .Some(a) = b else { return }", 2),
+        ("let a = |b| { c }", 1),
+    ])?
 }
 
 test "a call that may fail adds one however it is written" {
-    assert score("a()?")? == 2
-    assert score("try a()")? == 2
-    assert score("try { a()? }")? == 2
-    assert score("a() catch { _ => b }")? == 2
-    assert score("a()? catch { _ => b }")? == 2
-    assert score("with_timeout(a) { b }")? == 2
+    expect([
+        ("a()?", 2),
+        ("try a()", 2),
+        ("try { a()? }", 2),
+        ("a() catch { _ => b }", 2),
+        ("a()? catch { _ => b }", 2),
+        ("with_timeout(a) { b }", 2),
+    ])?
 }
 
 test "a handler adds one for each arm before the last" {
-    assert score("try { a()? } catch { _ => b }")? == 2
-    assert score("try { a()? } catch { A => b, _ => c }")? == 3
-    assert score("try { a()? } catch { A => b, _ => ? }")? == 3
-    assert score("try { a()? } catch { A if d => b, _ => c }")? == 4
+    expect([
+        ("try { a()? } catch { _ => b }", 2),
+        ("try { a()? } catch { A => b, _ => c }", 3),
+        ("try { a()? } catch { A => b, _ => ? }", 3),
+        ("try { a()? } catch { A if d => b, _ => c }", 4),
+    ])?
 }
 
 test "a match adds one for each arm before the last and one for each guard" {
-    assert score("match a { _ => b }")? == 1
-    assert score("match a { .B => b, .C => c, _ => d }")? == 3
-    assert score("match a { .B | .C => b, _ => d }")? == 2
-    assert score("match a { .B(x) if x => b, _ => d }")? == 3
+    expect([
+        ("match a { _ => b }", 1),
+        ("match a { .B => b, .C => c, _ => d }", 3),
+        ("match a { .B | .C => b, _ => d }", 2),
+        ("match a { .B(x) if x => b, _ => d }", 3),
+    ])?
 }
 
 test "an arm adds nothing when guards above it leave no choice" {
-    assert score("match a { x if x > 1 => b, x if x > 0 => c, _ => d }")? == 3
-    assert score("match a { .B(x) if x => b, .B(y) => c, _ => d }")? == 3
-    assert score("match a { .B(1) if x => b, .B(y) => c, _ => d }")? == 4
-    assert score("match a { A.B { x, y } if x => b, .B { x: 1, .. } => c, _ => d }")? == 4
-    assert score("match a { A.B { x, .. } if x => b, .B { y, .. } => c, _ => d }")? == 3
-    assert score("match a { A.B { x: 1, .. } if x => b, .B { y, .. } => c, _ => d }")? == 4
-    assert score("match a { (.B | .C, _) if x => b, (.C, 2) => c, _ => d }")? == 4
-    assert score("match a { .B if x => b, .C if y => c, .B | .C => d, _ => e }")? == 5
-    assert score("match a { .B | .C if x => b, .B => c, .C => d, _ => e }")? == 4
-    assert score("match a { .B | .C if x => b, y if z => c, .B => d, _ => e }")? == 5
-    assert score("match a { .Ok(x) => b, .Err(x) if x => c, .Err(x) => d }")? == 3
-    assert score("match a { .B if x => b, .B => c, .C if y => d, .C => e }")? == 4
-    assert score("try { a()? } catch { e if d => b, A => c, _ => ? }")? == 4
-    assert score("match a { x if x > 1 => b, .C => c, .D => d, _ => e }")? == 4
-    assert score("match a { .B if x => b, .B | .C => c, _ => d }")? == 4
-    assert score("match a { X.B if x => b, Option.B => c, _ => d }")? == 4
-    assert score("match a { a.X.B if x => b, X.B => c, _ => d }")? == 3
-    assert score("match a { .Ok(x) => b, .Err(os.Errno { code }) if x => c, .Err(_) => d }")? == 3
-    assert score("match a { .Ok(x) => b, .Err(E.Io { code }) if x => c, .Err(_) => d }")? == 4
-    assert score("match a { (x, y) if x => b, _ => d }")? == 2
-    assert score("try { a()? } catch { os.Errno { code } if x => c, _ => d }")? == 4
-    assert score("match a { Some(x) if x => b, _ => d }")? == 3
-    assert score("match a { os.LOW if x => b, os.HIGH => c, _ => d }")? == 4
-    assert score("match a { MAX if x => b, MAX => c, _ => d }")? == 3
-    assert score("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }")? == 4
+    expect([
+        ("match a { x if x > 1 => b, x if x > 0 => c, _ => d }", 3),
+        ("match a { .B(x) if x => b, .B(y) => c, _ => d }", 3),
+        ("match a { .B(1) if x => b, .B(y) => c, _ => d }", 4),
+        ("match a { A.B { x, y } if x => b, .B { x: 1, .. } => c, _ => d }", 4),
+        ("match a { A.B { x, .. } if x => b, .B { y, .. } => c, _ => d }", 3),
+        ("match a { A.B { x: 1, .. } if x => b, .B { y, .. } => c, _ => d }", 4),
+        ("match a { (.B | .C, _) if x => b, (.C, 2) => c, _ => d }", 4),
+        ("match a { .B if x => b, .C if y => c, .B | .C => d, _ => e }", 5),
+        ("match a { .B | .C if x => b, .B => c, .C => d, _ => e }", 4),
+        ("match a { .B | .C if x => b, y if z => c, .B => d, _ => e }", 5),
+        ("match a { .Ok(x) => b, .Err(x) if x => c, .Err(x) => d }", 3),
+        ("match a { .B if x => b, .B => c, .C if y => d, .C => e }", 4),
+        ("try { a()? } catch { e if d => b, A => c, _ => ? }", 4),
+        ("match a { x if x > 1 => b, .C => c, .D => d, _ => e }", 4),
+        ("match a { .B if x => b, .B | .C => c, _ => d }", 4),
+        ("match a { X.B if x => b, Option.B => c, _ => d }", 4),
+        ("match a { a.X.B if x => b, X.B => c, _ => d }", 3),
+        ("match a { .Ok(x) => b, .Err(os.Errno { code }) if x => c, .Err(_) => d }", 3),
+        ("match a { .Ok(x) => b, .Err(E.Io { code }) if x => c, .Err(_) => d }", 4),
+        ("match a { (x, y) if x => b, _ => d }", 2),
+        ("try { a()? } catch { os.Errno { code } if x => c, _ => d }", 4),
+        ("match a { Some(x) if x => b, _ => d }", 3),
+        ("match a { os.LOW if x => b, os.HIGH => c, _ => d }", 4),
+        ("match a { MAX if x => b, MAX => c, _ => d }", 3),
+        ("match a { \"b\" if x => b, \"b\" => c, \"d\" => e, _ => d }", 4),
+    ])?
 }
 
 test "a match with many guards takes no longer than its arms are long" {
     let arms = std.text.join([".A$i if x => b" for i in 0..60], "\n")
-    assert score("match a { $arms\n _ => c }")? == 121
+    expect([
+        ("match a { $arms\n _ => c }", 121),
+    ])?
 }
 
 test "an assertion adds nothing, and its condition counts as written" {
-    assert score("assert a")? == 1
-    assert score("let assert .Some(a) = b")? == 1
-    assert score("assert a && b")? == 2
+    expect([
+        ("assert a", 1),
+        ("let assert .Some(a) = b", 1),
+        ("assert a && b", 2),
+    ])?
 }
 
 test "a race adds one for each rival, and arms that all run add nothing" {
-    assert score("race { a, b, c }")? == 3
-    assert score("all { a, b }")? == 1
-    assert score("scope { fork { a } }")? == 1
+    expect([
+        ("race { a, b, c }", 3),
+        ("all { a, b }", 1),
+        ("scope { fork { a } }", 1),
+    ])?
 }
 
 test "a closure's choices belong to the function that writes it" {
-    assert score("a(b) { c => if c { d } }")? == 2
-    assert score("\"$${if a { b } else { c }}\"")? == 2
+    expect([
+        ("a(b) { c => if c { d } }", 2),
+        ("\"$${if a { b } else { c }}\"", 2),
+    ])?
 }
 
 test "quoted code counts nowhere, and the generators spliced into it count here" {
-    assert score("quote { if a { b } }")? == 1
-    assert score("quote { $$(if a { b } else { c }) }")? == 2
-    assert score("quote { $$(quote { if a { b } }) }")? == 1
+    expect([
+        ("quote { if a { b } }", 1),
+        ("quote { $$(if a { b } else { c }) }", 2),
+        ("quote { $$(quote { if a { b } }) }", 1),
+    ])?
 }
 
 test "a signature adds nothing" {
