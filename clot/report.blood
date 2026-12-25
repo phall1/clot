@@ -20,33 +20,6 @@ priv fn all_functions(files: [File]) -> Vec<(u64, u64)> {
     out
 }
 
-priv const CHOICES: [Choice; 16] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
-
-priv fn Choice.count_text(c: Choice, n: u64) -> str {
-    let noun = match c {
-        .Arm => "match arm"
-        .Catch => "catch arm"
-        .Caught => "caught call"
-        .Guard => "guard"
-        .Filter => "filter"
-        .Racer => "race arm"
-        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
-    }
-    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
-}
-
-/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
-pub fn breakdown(decisions: [Decision]) -> str {
-    let tally: Vec<(u64, Choice)> = []
-    for c in CHOICES {
-        let n: u64 = 0
-        for d in decisions { if d.choice == c { n += 1 } }
-        if n > 0 { tally.push((n, c)) }
-    }
-    tally.sort_by { a, b => b.0.cmp(a.0) }
-    std.text.join([c.count_text(n) for (n, c) in tally], ", ")
-}
-
 /// The exact bytes of the token that adds `d`.
 pub fn mark(source: str, d: Decision) -> blood.TextSpan {
     let word = d.choice.word() ?? return d.within

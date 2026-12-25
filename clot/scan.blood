@@ -1,44 +1,7 @@
-/// Reads Blood files and scores every function and test in them.
+/// Finds and reads Blood files.
 namespace clot
 
-pub struct Function { pub name: str, pub span: blood.TextSpan, pub body: blood.TextSpan, pub decisions: Vec<Decision> }
-
-pub fn Function.complexity(f: Function) -> u64 { f.decisions.len() + 1 }
-
 pub struct File { pub path: str, pub source: str = "", pub functions: Vec<Function> = [], pub problem: Option<str> = .None }
-
-/// Every function and test in a parsed file, in source order. A `const`, a contract and a default
-/// value are expressions with no name to report and no path a caller can take, so they are left out.
-pub fn functions(source: str, tree: blood.Surface) -> Vec<Function> {
-    let out: Vec<Function> = []
-    for item in tree.items {
-        push_function(mut out, tree, item, blood.surface_binding(tree, item))
-        let owner = owner_name(source, tree, item)
-        for id in members(item) {
-            let member = tree.members[id.index()]
-            push_function(mut out, tree, member, "$owner.${member.name}")
-        }
-    }
-    out
-}
-
-priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, name: str) {
-    let body = match item.kind { .Fn { body, .. } | .Test { body, .. } => body, _ => return }
-    out.push(Function { name: name.clone(), span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
-}
-
-priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
-    match item.kind {
-        .Trait { members, .. } | .Service { members, .. } | .Layer { members, .. } | .Impl { members, .. } => members.clone()
-        _ => []
-    }
-}
-
-priv fn owner_name(source: str, tree: blood.Surface, item: blood.SurfaceItem) -> str {
-    let .Impl { trait_ty, for_ty, .. } = item.kind else { return blood.surface_binding(tree, item) }
-    let (of, on) = (tree.types[trait_ty.index()].span, tree.types[for_ty.index()].span)
-    "${item.ns}.${source[of.lo.to_u64()..of.hi.to_u64()]}_for_${source[on.lo.to_u64()..on.hi.to_u64()]}"
-}
 
 /// Scores each file, keeping why when one cannot be read or parsed. The files share the parser's
 /// buffers, so a run of them costs far less than parsing each alone.

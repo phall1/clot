@@ -1,7 +1,6 @@
 /// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
-/// go besides the first at every point that chooses. The checker refuses a call that can fail
-/// without a `?`, `??`, `try` or `catch` at the call, so no choice is hidden and the tree is enough.
-/// `SPEC.md` states each rule and why it matches the checked control-flow graph.
+/// go besides the first at every point the body chooses. The checker refuses a call that can fail
+/// without a `?`, `??`, `try` or `catch` at the call, so the tree shows every such choice.
 namespace clot
 
 /// A construct that chooses where control goes next.
@@ -27,6 +26,43 @@ pub fn Choice.word(c: Choice) -> Option<str> {
         .Timeout => .Some("with_timeout")
         .Arm | .Caught | .Catch | .Racer => .None
     }
+}
+
+pub struct Function { pub name: str, pub span: blood.TextSpan, pub body: blood.TextSpan, pub decisions: Vec<Decision> }
+
+pub fn Function.complexity(f: Function) -> u64 { f.decisions.len() + 1 }
+
+/// Every function and test in a parsed file, in source order. A `const`, a contract and a default
+/// value are expressions with no name to report and no path a caller can take, so they are left out.
+pub fn functions(source: str, tree: blood.Surface) -> Vec<Function> {
+    let out: Vec<Function> = []
+    for item in tree.items {
+        push_function(mut out, tree, item, blood.surface_binding(tree, item))
+        let owner = owner_name(source, tree, item)
+        for id in members(item) {
+            let member = tree.members[id.index()]
+            push_function(mut out, tree, member, "$owner.${member.name}")
+        }
+    }
+    out
+}
+
+priv fn push_function(mut out: Vec<Function>, tree: blood.Surface, item: blood.SurfaceItem, name: str) {
+    let body = match item.kind { .Fn { body, .. } | .Test { body, .. } => body, _ => return }
+    out.push(Function { name: name.clone(), span: item.name_span, body: tree.exprs[body.index()].span, decisions: decisions(tree, body) })
+}
+
+priv fn members(item: blood.SurfaceItem) -> Vec<blood.SurfaceMemberId> {
+    match item.kind {
+        .Trait { members, .. } | .Service { members, .. } | .Layer { members, .. } | .Impl { members, .. } => members.clone()
+        _ => []
+    }
+}
+
+priv fn owner_name(source: str, tree: blood.Surface, item: blood.SurfaceItem) -> str {
+    let .Impl { trait_ty, for_ty, .. } = item.kind else { return blood.surface_binding(tree, item) }
+    let (of, on) = (tree.types[trait_ty.index()].span, tree.types[for_ty.index()].span)
+    "${item.ns}.${source[of.lo.to_u64()..of.hi.to_u64()]}_for_${source[on.lo.to_u64()..on.hi.to_u64()]}"
 }
 
 /// Every decision under `body`, inner before outer. The parser pushes a node after its children and
@@ -176,4 +212,31 @@ priv fn gap(tree: blood.Surface, choice: Choice, lo: u32, next: blood.SurfaceExp
 
 priv fn between(tree: blood.Surface, choice: Choice, left: blood.SurfaceExprId, right: blood.SurfaceExprId) -> Decision {
     gap(tree, choice, tree.exprs[left.index()].span.hi, right)
+}
+
+priv const CHOICES: [Choice; 16] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
+
+priv fn Choice.count_text(c: Choice, n: u64) -> str {
+    let noun = match c {
+        .Arm => "match arm"
+        .Catch => "catch arm"
+        .Caught => "caught call"
+        .Guard => "guard"
+        .Filter => "filter"
+        .Racer => "race arm"
+        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
+    }
+    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
+}
+
+/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
+pub fn breakdown(decisions: [Decision]) -> str {
+    let tally: Vec<(u64, Choice)> = []
+    for c in CHOICES {
+        let n: u64 = 0
+        for d in decisions { if d.choice == c { n += 1 } }
+        if n > 0 { tally.push((n, c)) }
+    }
+    tally.sort_by { a, b => b.0.cmp(a.0) }
+    std.text.join([c.count_text(n) for (n, c) in tally], ", ")
 }

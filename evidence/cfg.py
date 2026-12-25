@@ -22,8 +22,9 @@ BLOCK = re.compile(r"(\w)(\d*)\(([\d ]*);([^#]*)#(\d+);(\d*);([\d ]*);([^)]*)\)"
 TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value that is true or false, built by branching
 
 # No choice of the body's: an assertion stops the program, a contract speaks about the call, and
-# `provide`, `let` and a block branch only to clean up. `catches` answers for `try`.
-NO_CHOICE = {"letassert", "contract", "try", "provide", "let", "block"}
+# `provide`, `let` and a block branch only to clean up, and `[..$parts]` in a quote is a loop nobody
+# wrote. `catches` answers for `try`.
+NO_CHOICE = {"letassert", "contract", "try", "provide", "spread"}
 # Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
 RUNTIME = ("scope", "fork", "all", "race", "timeout")
 
@@ -89,21 +90,16 @@ def catches(blocks, live, under):
     for i in live - after_guard:
         b = blocks[i]
         if b.source == "try" and (b.kind == "s" or b.binds):
-            arms[b.site] |= {arm_at(blocks, t, b.site) for t in b.targets if not blocks[t].stops}
+            arms[b.site] |= {blocks[t].site for t in b.targets if blocks[t].site != b.site}
         elif b.kind == "f" and under.get(b.site) in here:
             for t in b.targets[1:]:
                 while blocks[t].binds and blocks[t].site != under[b.site]:
                     t = blocks[t].targets[0]
                 if blocks[t].site not in (b.site, under[b.site]):
                     arms[under[b.site]].add(blocks[t].site)
-    return {site: len(ways - {None}) - 1 for site, ways in arms.items()}
-
-
-def arm_at(blocks, at, home):
-    """The arm a block begins: its expression, or the `?` that passes the failure on."""
-    if blocks[at].site != home:
-        return blocks[at].site
-    return "?" if blocks[at].kind == "x" else None
+        elif b.kind == "x" and b.site in here:  # `_ => ?`, wherever the cleanup before it leads
+            arms[b.site].add("?")
+    return {site: len(ways) - 1 for site, ways in arms.items()}
 
 
 def decisions(blocks, under, stubs):
@@ -120,7 +116,7 @@ def decisions(blocks, under, stubs):
     inner = set()
     for b in sorted(live):
         if blocks[b].kind == "f":  # it worked or it failed; which failure it was is the catch's to ask
-            out[blocks[b].site] = 1
+            out[blocks[b].site] = int(blocks[b].source != "provide")  # `hidden` counts layers that fail to start
             continue
         if len(ways_from[b]) < 2 or b in inner or blocks[b].source in NO_CHOICE:
             continue
@@ -149,6 +145,11 @@ def decisions(blocks, under, stubs):
                 ways.add(settle(blocks, at) or ((here.kind, here.site) if copied else at))
         out[blocks[b].site] = max(out[blocks[b].site], len(ways) - 1)
     return out
+
+
+def hidden(blocks):
+    """The `provide`s with a layer that can fail to start: a way out that the body does not show."""
+    return len({b.site for b in blocks if b.kind == "f" and b.source == "provide"})
 
 
 def graphs(text, kinds):
@@ -191,7 +192,7 @@ def main():
             if "_for_" in name:
                 name = next((n for n in slugs(name) if (f["file"], n) in alone), name)
         functions[f["file"], name].append(f)
-    skipped = collections.Counter()
+    skipped, layers = collections.Counter(), 0
     results = collections.defaultdict(list)
     for file, name, nodes, text in dumped(sys.argv[2]):
         kinds, under = {}, {}
@@ -206,9 +207,11 @@ def main():
             skipped[why] += 1
             continue
         found = [decisions(blocks, under, stubs) for blocks, stubs in graphs(text, kinds)]
+        layers += sum(hidden(blocks) for blocks, _ in graphs(text, kinds))
         got, said = sum(sum(d.values()) for d in found), sum(f["complexity"] - 1 for f in hits)
         results[got - said].append((file, name, said, got, nodes, [dict(d) for d in found], text))
     print(f"{len(results[0])} definitions equal, {sum(map(len, results.values())) - len(results[0])} differ")
+    print(f"{layers} `provide`s hold a layer that can fail to start, which no score shows")
     for why, n in skipped.most_common():
         print(f"{n} skipped: {why}")
     for k, rows in results.items():

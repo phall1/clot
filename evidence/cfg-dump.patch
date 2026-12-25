@@ -43,10 +43,10 @@ index b8da7110..9ca704e6 100644
  }
 diff --git a/compiler/lint/cxdump.blood b/compiler/lint/cxdump.blood
 new file mode 100644
-index 00000000..0f8fbeb3
+index 00000000..4c9557cd
 --- /dev/null
 +++ b/compiler/lint/cxdump.blood
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,122 @@
 +/// One line per checked definition: its expressions that bear on control flow, and every
 +/// control-flow graph the checker built for it. Never shipped; it feeds clot's `evidence/cfg.py`.
 +namespace blood.lint;
@@ -122,6 +122,27 @@ index 00000000..0f8fbeb3
 +    seen
 +}
 +
++/// The calls under `body` that no inner `try` holds: their failures go to the `try` at `home`.
++priv fn cx_under(d: blood.Def, body: u64, home: u64, mut out: std.bytes.Bytes) {
++    let todo: Vec<u64> = [body]
++    while todo.len() > 0 {
++        let e = todo.pop() ?? break
++        match d.exprs[e] {
++            .Try { arms, .. } => for a in arms { todo.push(a.body.id) }
++            .Call { .. } => { out.push_str("under$home#$e "); for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) } }
++            _ => for c in blood.Walk.children(d.exprs[e]) { todo.push(c.to_u64()) }
++        }
++    }
++}
++
++/// `[..$parts]` in a quote is a loop no one wrote.
++priv fn cx_for(s: LintSubject, e: u64) -> str {
++    if e >= s.expr_spans.len() { return "for" }
++    let at = (s.source_prefix + s.expr_spans[e].rel_lo).to_u64()
++    let text = s.source[at..std.num.min(at + s.expr_spans[e].len.to_u64(), s.source.len())]
++    if text.contains("..") && !text.contains("for ") { "spread" } else { "for" }
++}
++
 +pub fn cx_dump(s: LintSubject, checked: blood.Checked) -> str {
 +    let out = std.bytes.Bytes.new()
 +    out.push_str("CXD\t${if s.def.kind.owns_callable_bodies() { "" } else { "-" }}${s.path}\t${s.label()}\t")
@@ -129,15 +150,19 @@ index 00000000..0f8fbeb3
 +    for i in 0..s.def.exprs.len() {
 +        if contracts.contains(i) { out.push_str("contract#$i "); continue }
 +        let k = match s.def.exprs[i] {
-+            .Is { .. } => "is", .Match { .. } => "match", .Try { .. } => "try", .For { .. } => "for", .If { .. } => "if", .TailLoop { .. } => "loop"
++            .Is { .. } => "is", .Match { .. } => "match", .Try { .. } => "try", .For { .. } => cx_for(s, i), .If { .. } => "if", .TailLoop { .. } => "loop"
 +            .Propagate { .. } => "q", .FailValue { on_fail: .Default { .. }, .. } => "dflt"
 +            .Call { .. } => "call", .Binary { op: .And | .Or, .. } => "logic", .Binary { op: .Lt | .Le | .Gt | .Ge | .Eq | .Ne, .. } => "cmp", .FailValue { .. } => "try1"
 +            .Destructure { else_body: .Some(other), .. } => if s.def.exprs[other.id] is .Assert { .. } { "letassert" } else { "letelse" }
 +            .WithTimeout { .. } => "timeout", .Race { .. } => "race", .All { .. } => "all"
 +            .Fork { .. } => "fork", .Scope { .. } => "scope", .Defer { .. } => "defer", .Errdefer { .. } => "errdefer", .Assert { .. } => "assert", .List { clause: .Some(_), .. } => "clause", .Quote { .. } => "quote"
++            .Block { .. } => "block", .Let { .. } => "let", .Provide { .. } | .ProvideItems { .. } => "provide"
 +            _ => continue
 +        }
 +        out.push_str("$k#$i ")
++    }
++    for i in 0..s.def.exprs.len() {
++        if s.def.exprs[i] is .Try { body, .. } { cx_under(s.def, body.id, i, mut out) }
 +    }
 +    out.push_str("\t")
 +    cx_graph(checked.cfg, checked.cfg, mut out)
