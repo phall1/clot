@@ -2,14 +2,15 @@
 
 What `clot` found in the Blood repository at v0.0.22 (commit `0d07ddcf`): 5,994 files, 3,967,376
 lines and 164,114 functions, 93,439 of them outside tests. Everything below is about those 93,439.
-Every number here comes from a script in [evidence/](evidence), and [the last section](#do-it-yourself)
-says how to run them.
+The numbers come from the scripts in [evidence/](evidence), with their output beside them, and
+[the last section](#do-it-yourself) says how to run them.
 
 ## In short
 
 - Half of Blood's functions score 3 or less, 90% score 16 or less, and 1 in 73 scores over 50.
 - Functions with a higher score get fixed more often. `clot` ranks them better than textbook
-  McCabe does, by a small margin that held in both periods measured.
+  McCabe does, by a small margin that held in both periods measured. Between functions of the same
+  length, it held in only one.
 - **Counting tokens does as well as `clot`.** Long functions have many choices, and most of what
   any complexity score knows about fixes is how long the function is.
 - So treat the score as what it is: the number of ways through a function, and so the number of
@@ -26,7 +27,7 @@ says how to run them.
 | 99% | 59 |
 | 99.9% | 156 |
 
-What makes up the scores, out of 586,926 choices:
+What makes up the scores, out of 586,932 choices:
 
 | Choice | Share | | Choice | Share |
 |---|---|---|---|---|
@@ -80,7 +81,8 @@ v0.0.22 and the head of `dev` on the day it was fetched. (`qv2_run_in_resident_b
 
 A complexity score is worth having if it points at functions that go wrong. So: score every function
 at one version, then see which ones a later commit named `fix…` changed. Only small fixes count, those
-that touch at most 15 functions, because larger ones are sweeps. Two periods were used. The first
+that touch at most 15 functions, because larger ones are sweeps. A function that was renamed or moved
+in between loses its fixes, whatever it scored. Two periods were used. The first
 (v0.0.19 to v0.0.22) is where the choice between metrics was made. The second (v0.0.22 to `dev`) is
 where it was tested. The test and its claims were committed before the second period was looked at.
 
@@ -93,7 +95,7 @@ tokens. That takes length out.
 | **clot** | **.758** | **.764** | **.533** | **.516** |
 | textbook McCabe | .735 | .747 | .492 | .496 |
 | what `blood map` counts | .734 | .746 | .490 | .500 |
-| cognitive complexity | .730 | .751 | .490 | .503 |
+| cognitive complexity, roughly | .730 | .751 | .490 | .503 |
 | deepest nesting | .695 | .720 | .490 | .483 |
 | tokens | .756 | .763 | .524 | .539 |
 | lines | .759 | .763 | .534 | .575 |
@@ -122,7 +124,8 @@ Rates of fixing, beside what length alone would predict:
 | 101 and up | 19.8% | 14.5% | 8.2% | 5.7% |
 
 There is no step in this table where code turns bad, so there is no natural limit to pick. Above 100
-the score says something that length does not.
+there may be something that length does not explain: 48 functions were fixed where length predicts 35,
+and 22 where it predicts 15. With numbers that small, take it as a hint.
 
 **Why the lint rule says 50.** It is a choice of how much to report. The 1,288 functions above 50 are
 1.4% of all functions, and took 10.4% of the small fixes in the first period and 9.5% in the second.
@@ -131,8 +134,9 @@ Length alone would have given them 8.8% and 8.5%.
 ## Is it harder to read?
 
 We had no people to ask, so a language model compared 700 pairs of functions of the same length, each
-pair in both orders. It gave the same answer both ways round for 512. This is weak evidence, and it
-does not flatter `clot`.
+pair in both orders. In 512 it leaned clearly one way once both orders were averaged, and only those
+count. The model was the one built into the tool this was written with, which does not say which it is, so
+the answers are saved but cannot be asked for again. This is weak evidence, and it does not flatter `clot`.
 
 | | Agrees with the model | 95% |
 |---|---|---|
@@ -142,11 +146,13 @@ does not flatter `clot`.
 | cognitive complexity | .461 | .419 to .502 |
 | **clot** | **.450** | **.406 to .493** |
 | textbook McCabe | .389 | .347 to .429 |
+| lines | .474 | .433 to .514 |
 
 Between two functions of the same length, the one with more choices was the *easier* one more often
 than not. That makes sense: when much of a function is `if a { return b }`, less of it is something
-else. Counting `?` is what lifts `clot` over McCabe here, but no way of counting choices tells you
-which of two equally long functions is harder to read.
+else. Counting `?` is what lifts `clot` over McCabe here. The count of `?` alone does better than chance,
+if only just: a function where many calls can fail takes more care to follow. A total of all choices does not
+tell you which of two equally long functions is harder to read.
 
 ## Where the number is wrong
 
@@ -169,7 +175,8 @@ Three ways, none of which can see the others' mistakes.
 
 **1. Against the checker's own graphs.** Blood's checker builds a control-flow graph for every body.
 [cfg-dump.patch](evidence/cfg-dump.patch) makes a Blood compiler print them, and
-[cfg.py](evidence/cfg.py) computes each cyclomatic number from the graph alone and compares.
+[cfg.py](evidence/cfg.py) works out each cyclomatic number from the graph alone. The two must agree on
+every kind of choice, not just on the total, so that one mistake cannot hide another.
 
 @@CFG@@
 
@@ -177,24 +184,36 @@ This is the check that changed the rules, not just the code. It showed that `f()
 failure no `?` marks, that `try f()` has a way out of its own, and that an arm below a guard often has
 nothing left to choose.
 
-Two things to know about it. The checker's graph is not one-to-one with the source: it copies cleanup
-onto every exit, and compiles one `match` to several tests. `cfg.py` has to undo that, and its steps
-were worked out by looking at where it disagreed. @@HELD@@ And it does not judge bodies that use
-`scope`, `fork`, `all`, `race` or `with_timeout`, because the compiler turns those into calls to its
-scheduler. The rules for `race` and `with_timeout` stand on argument. They decide 21 of 586,926 choices.
+The checker's graph is not one-to-one with the source. It copies cleanup onto every exit, copies a guard for
+each part of `A | B`, and compiles one `match` to several tests. `cfg.py` has to undo that. It never looks
+at the source, but its steps were worked out by looking at where the two disagreed, and that is a risk:
+a rule could be fitted to `clot`'s mistakes. Three things speak against it. The steps were settled on some
+packages before others had been compared; of the first 4,571 definitions compared after that, 2 differed, and one of
+those was a mistake in `clot`. Separate AI agents, told to break it, wrote guarded matches to break it, and found
+real mistakes that Blood's own code never shows; those are now in [zoo.blood](evidence/zoo/zoo.blood), which
+has one function for each construct. And the second and third checks know nothing about graphs from a compiler.
 
-The graphs also show 140 `provide`s of a layer that can fail to start. The `fails` is on the layer's
-declaration, maybe in another package, so a tool that reads one file cannot count them.
+Not covered: definitions that use `all`, `race` or `with_timeout`, because the compiler turns those into calls
+to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They decide 21 of the
+586,932 choices.
+
+@@LAYERS@@
 
 **2. Against a second count.** [oracle.py](evidence/oracle.py) is a separate program in another
-language that never builds a tree. It works from brackets and keywords. On all 164,114 functions the
-two agree on every kind of choice, and on 1,969 more from 4,000 files damaged at random, none of
-which made `clot` crash. It takes the list of functions from `clot`, so it checks the counting and not
-the list.
+language that never builds a tree. It works from brackets and keywords, and for guards it makes up concrete
+values and runs them through the arms. On all 164,114 functions the two agree on every kind of choice. They
+also agree on 1,969 functions from 4,000 files damaged at random, none of which made `clot` crash. This
+checks that `clot` does what the rules say, not that the rules are right. It takes the list of functions
+from `clot`.
 
-**3. Against random programs.** A test in [complexity_tests.blood](clot/complexity_tests.blood) writes a
-program and the graph it means at the same time, and compares the score with `edges - nodes + 2`. It has
-passed for 3,000 seeds and for a minute of coverage-guided fuzzing.
+A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code of either. It agreed
+on every function in the repository, down to the place of each choice. What it could not work out from the
+text, and three places where the text was wrong, are now fixed there.
+
+**3. Against random programs.** Tests in [complexity_tests.blood](clot/complexity_tests.blood) write a
+program and the graph it means at the same time, and compare the score with `edges - nodes + 2`; and write
+guarded matches over pairs, and compare with running every pair of values through the arms. They have passed for
+3,000 and 5,000 seeds.
 
 ## What was tried and dropped
 
@@ -204,21 +223,14 @@ passed for 3,000 seeds and for a minute of coverage-guided fuzzing.
 - **Counting `?` twice.** Slightly better in the first period (+.003 to +.008), no different in the
   second. Not worth a number that no longer means anything.
 - **Adding calls, or counting a `match` as one.** No clear difference in either period.
+- **Leaving guards alone.** Counting every arm is simpler by a hundred lines, but scores three guarded arms in a
+  row as five ways through where the graph has three.
 - **Points for effects, refinement types or contracts.** `needs`, `requires`, `where` and `assert`
   offer a caller no way through that a test could take: they hold or the program stops. They make a
   function easier to trust, and a score that went up with them would punish that.
 - **A limit in `clot`.** The data shows no point to put it at.
 
-## Speed
-
-One run over the whole repository takes 0.92 s (0.91 to 0.93 in ten runs) with the files in memory:
-200 MB on 8 cores of a 2.2 GHz Xeon. With nothing in memory it takes 1.26 to 1.29 s, and just
-reading the files from that disk takes 1.14 s. One file of 484 lines takes 4 ms. Clot keeps no cache, so
-these are all full runs.
-
-Of the time, 63% is Blood's parser, 6% is freeing its trees, 7% is the kernel, 18% is memory and text
-handling, and 7% is `clot`. The machine was busy with other work, so `clot` was given priority
-(`chrt -f 20`). Without it, runs took from 3.4 to 7.5 s.
+@@SPEED@@
 
 ## The lint rule
 

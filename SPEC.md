@@ -33,7 +33,7 @@ after an `if`, the value of a call that worked.
 | `while` | 1 | `while` | `Choice.While` |
 | `for`, as a statement or in `[x for x in xs]` | 1 | `for` | `Choice.For` |
 | the `if` of a comprehension | 1 | `if` | `Choice.Filter` |
-| `match` | 1 for each arm before the last ([exception](#arms-behind-a-guard)) | the arm's pattern | `Choice.Arm` |
+| `match` | 1 for each arm before the last, or [as guards allow](#arms-behind-a-guard) | the arm's pattern | `Choice.Arm` |
 | a guard, `pattern if condition =>`, in `match` or `catch` | 1 | `if` | `Choice.Guard` |
 | `let pattern = value else { .. }` | 1 | `else` | `Choice.LetElse` |
 | `a && b` | 1 | `&&` | `Choice.And` |
@@ -42,7 +42,7 @@ after an `if`, the value of a call that worked.
 | `f()?` | 1 | `?` | `Choice.Propagate` |
 | `f() catch { .. }`, with no `?` | 1 for the call, then its arms | the call | `Choice.Caught` |
 | `try f()`, on anything but a block | 1 | `try` | `Choice.Try` |
-| `try { .. } catch { .. }` | 1 for each arm before the last ([exception](#arms-behind-a-guard)); if the last is `_ => ?`, 1 for each other arm | the arm's pattern | `Choice.Catch` |
+| `try { .. } catch { .. }` | as for `match`. A last `_ => ?` is an arm | the arm's pattern | `Choice.Catch` |
 | `with_timeout(d) { .. }` | 1 | `with_timeout` | `Choice.Timeout` |
 | `race { a, b, .. }`, `race_ok { .. }` | 1 for each arm after the first | the arm | `Choice.Racer` |
 
@@ -81,53 +81,71 @@ match n {
 }
 ```
 
-There are three ways through this, so it scores 3: one for each guard. The patterns add nothing,
-because each of them matches every `n`.
+There are three ways through this, so it scores 3: one more for each guard. The patterns add nothing,
+because each of them matches every `n`. A guard that fails also passes on what its arm already knows:
 
-The rule: **an arm adds 1 when two values that every arm above treated alike part at it.** In a
-`match` with no guard that is every arm but the last. With a guard, work it out like this:
+```blood
+match a {
+    .Some(x) if x > 9 => 1
+    .Some(_) => 2
+    .None => 0
+}
+```
 
-1. List the values. Each pattern an arm writes stands for one, and `A | B` is two. If an arm is plain,
-   or the last is `_ => ?`, add one value that no arm names. A pattern is **plain** when it is `_` or a
-   name with no dot and no capital first letter.
-2. Put all of them in one group.
-3. Take the arms in order. Split each group into the values the arm's pattern takes and the rest.
-   If that leaves some group with values on both sides, the arm adds 1. Values taken by an arm with
-   a guard stay, as a group of their own, since the guard may fail. Values taken without one are gone.
+Here the second arm adds nothing. Everything that gets that far is either a `.Some`, which it must
+match, or a `.None`, which it cannot.
 
-Pattern `w` takes the value that pattern `p` stands for when:
+The rule: **an arm adds 1 for each group of values that every arm above treated alike, and that it
+matches only in part.** With no guards, everything still in play is one group, so this is 1 for each arm
+before the last. With a guard, work it out as follows.
 
-- `w` is plain;
-- `p` is `A | B` and `w` takes both, or `w` is `A | B` and either takes `p`;
-- both are the same name, or the same literal as written;
-- both are tuples, and each item of `w` takes the item of `p` in its place;
-- both name the same variant or struct, and each field that `w` writes takes that field of `p`. For a
-  field that `p` leaves out, `w`'s must be sure to match. Two paths name the same variant when they are
-  equal or one ends with the other at a dot: `.Io`, `E.Io` and `os.E.Io`, but not `E.Io` and `F.Io`;
-- `w` is sure to match, whatever `p` is.
+**The values.** Take one value for every combination of patterns in the `match` that some value could
+match at once, and one that matches none of them. `A | B` counts as two patterns here. Then drop each
+value that no arm without a guard matches: a `match` leaves nothing out, so there is no such value.
 
-A pattern is **sure to match** when it is plain, a tuple of patterns that are, or a struct written
-`Name { .. }` whose fields all are. `Name` is a struct, not a variant, when its path has no dot or
-the word before its last starts with a small letter: `os.Errno { code }`, not `E.Io { code }`.
+**The arms.** Start with every value in one group. Take the arms in order. Each splits every group into
+the values it matches and the rest. The arm adds 1 for each group where both sides have something in
+them. If the arm has a guard, both sides go on to the next arm, as separate groups. If not, only the
+rest does.
 
-The value that no arm names is taken by a pattern that is sure to match. In a `catch` only a plain
-one takes it, since there a struct names one error among several.
+**What matches.** Patterns are compared as they are written, with no knowledge of types:
 
-This compares patterns as they are written. It cannot see that `0xA` and `10` are one value, or that a
-constant equals another, so `0xA if a => .., 10 => ..` scores 1 more than its graph. No such match was
-found in the code that was checked.
+- `_` matches everything. So does a plain name: one with no dot, and no capital first letter.
+- A tuple matches when each of its items does.
+- A variant or struct matches a value of the same name when each field written does. Two names are the
+  same when they are equal or one ends with the other at a dot, so `None`, `.None` and `Option.None` are
+  the same, but `E.Io` and `F.Io` are not.
+- A struct written `Name { .. }` also matches the value that no pattern names, when its fields all match
+  anything. `Name` is a struct and not a variant if it has no dot, or if the word before the last dot
+  starts with a small letter, as in `os.Errno { code }`. In a `catch`, a struct never does this at
+  the top: there it is one error among several.
+- A literal matches a value of the same spelling.
+- `A | B` matches when either does.
+
+**What this misses.** Knowing the types would lower the score of a guarded `match` by 1 in two cases.
+Neither occurs in the code that was [checked](FINDINGS.md#how-the-count-was-checked):
+
+- one value spelled two ways, such as `10` and `0xA`, or a constant and its value;
+- a struct whose name looks like a variant's, such as `S.Routes { .. }`.
 
 ## Which functions
 
 Every `fn` with a body, every `test`, and every method with a body in a `trait`, `service`, `layer`
 or `impl` gets a score. A `const` and a `type` do not: no caller takes a path through them.
 
-A function is named as the checker names it: `namespace.name`, and a test by its title. A method is
-`namespace.Owner.method`. A method of an `impl` is `namespace.Trait_for_Type.method`, with both
-types as the source spells them.
+A `prop` counts as a test. Its `where` belongs to its signature. The `let` lines of a `layer` are not
+in any function, so a choice in one is not counted.
+
+A function is named as the checker names it: the namespace, a dot and the name. A test's name is its
+title. A method is `namespace.Owner.method`, and a method of an `impl` is
+`namespace.Trait_for_Type.method`, with both types as the source spells them. With no `namespace` line,
+the name stands alone. A name with a dot in it, `fn a.f`, is already complete when its first part is a
+small-letter namespace, and gets the file's namespace when it is a type: `fn Foo.bar` is
+`namespace.Foo.bar`. Its line is that of its name.
 
 Files are those that end in `.blood`, except `package.blood` and `workspace.blood`, which hold data.
-Directories whose names start with a dot are skipped.
+Directories whose names start with a dot are skipped, and so are links to directories. All of these are
+read when named outright.
 
 ## One way out that no score shows
 
@@ -158,9 +176,12 @@ Every rule above is one node of `blood.Surface`, with these facts to know:
 ```
 
 `lo`, `hi` and `body` are byte offsets, the end excluded. `line` and `column` start at 1, and columns
-count bytes. `complexity` is always `decisions.length + 1`. Functions come in path order, then source
-order, and decisions in source order. A file that cannot be read or parsed is in `problems`, and the exit code is 2. With
-`--max N`, only functions above `N` are printed, and the exit code is 1 if there is one.
+count bytes. `complexity` is always `decisions.length + 1`.
+
+Functions come in path order, then source order, and decisions by `lo`. Two decisions can share a
+place, as when an arm adds 2. A file or directory that cannot be read, or a file that cannot be parsed,
+is in `problems`, and the exit code is 2. With `--max N`, only functions above `N` are printed, and the
+exit code is 1 if there is one.
 
 ## Thresholds
 

@@ -145,10 +145,10 @@ def main():
     ids = {}
     file = np.array([ids.setdefault(f["file"], len(ids)) for f in functions])
     table = {k: np.array([r[k] for r in rows], float) for k in rows[0]}
-    print(f"{start}..{end}: {len(y)} functions, {y.sum()} fixed by a small fix, in {len(set(file[y]))} files")
+    print(f"{start}..{git(repo, 'rev-parse', '--short', end).strip()}: {len(y)} functions, {y.sum()} fixed by a small fix, in {len(set(file[y]))} files")
 
     rng = np.random.default_rng(1976)
-    draws = [np.bincount(rng.integers(0, len(ids), len(ids)), minlength=len(ids)) for _ in range(400)]
+    draws = [np.bincount(rng.integers(0, len(ids), len(ids)), minlength=len(ids)) for _ in range(2000)]
     unit = np.ones(len(ids), int)
     results = {}
     for name, x in table.items():

@@ -3,7 +3,7 @@
 
 Each DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
 every graph the checker made for it. Its cyclomatic number is 1 plus, for each decision, its ways
-out beyond the first. The checker's graph is not one-to-one with the source, so these steps undo what
+out beyond the first. Clot must give the same number for each kind of choice, not only in sum. The checker's graph is not one-to-one with the source, so these steps undo what
 it adds. None looks at the source or at what clot said.
 
 1. `a || b` and `x is P` put a constant in a temporary and branch on it again. That edge goes
@@ -12,13 +12,14 @@ it adds. None looks at the source or at what clot said.
 2. Blocks that test one source expression, such as the tree one `match` compiles to, are one
    decision with as many ways out as the blocks it hands control to. When the checker copies an arm
    or a guard, for each part of `A | B` or each error type, the copies lead to one place in the source.
+   Testing a value again after a guard failed is another decision.
 3. An empty block that stops the program is not a way out: it is where an `assert` fails, or a case
    the checker proved cannot happen. `let assert` is an assertion too.
 4. Cleanup that the checker copies onto every exit is written once, so it counts once.
 5. A call works or fails. Which error it was is the `catch`'s to ask, so a `try` has as many ways out
    as there are arms its failures reach.
-6. Branches nobody wrote are not counted: those of a contract, of cleanup, inside an inlined callee,
-   and of the loop behind `[..$parts]` in a quote. A `provide` that can fail to start is counted apart.
+6. Branches nobody wrote are not counted: those of a contract, of cleanup, of waiting at the end of a
+   `scope`, inside an inlined callee, and of the loop behind `[..$parts]` in a quote. A `provide` that can fail to start is counted apart.
 """
 import collections, json, re, sys
 
@@ -30,7 +31,7 @@ TRUTHS = {"logic", "is", "cmp"}  # `&&`, `||`, `is` and `<` on text: a value tha
 # No choice of the body's: an assertion stops the program, a contract speaks about the call, and
 # `provide`, `let` and a block branch only to clean up, and `[..$parts]` in a quote is a loop nobody
 # wrote. `catches` answers for `try`.
-NO_CHOICE = {"letassert", "contract", "try", "provide", "spread"}
+NO_CHOICE = {"scope", "fork", "letassert", "contract", "try", "provide", "spread"}
 GIVES_VALUE = {"match", "for", "dflt", "try", "provide", "if"}
 # What a choice is, by the expression it is made at; anything else that branches is a "test".
 CLASS = {"match": "arm", "try": "arm", "for": "for", "letelse": "else", "q": "failure", "dflt": "failure", "try1": "failure"}
@@ -40,7 +41,7 @@ CLOT_CLASS = {
     **dict.fromkeys(("If", "While", "Filter", "Guard", "And", "Or"), "test"),
 }
 # Each of these expands to scheduler calls the compiler writes, which no source rule speaks for.
-RUNTIME = ("scope", "fork", "all", "race", "timeout")
+RUNTIME = ("all", "race", "timeout")
 
 
 class Block:
@@ -176,7 +177,9 @@ def decisions(blocks, under, guards, stubs):
             else:
                 ways.add(settle(blocks, at) or at)
         # `if match a { .. } { .. }` chooses twice at the `match`: which value, then what to do with it.
-        site = ("test" if blocks[b].tests_value else CLASS.get(blocks[b].source, "test"), blocks[b].site + "'" * blocks[b].tests_value)
+        # A two-way branch at a `?` or `??` is on the value it gives: `if f()? {`.
+        on_value = blocks[b].tests_value or CLASS.get(blocks[b].source) == "failure" and blocks[b].kind == "b"
+        site = ("test" if on_value else CLASS.get(blocks[b].source, "test"), blocks[b].site + "'" * blocks[b].tests_value)
         landed = {lands(blocks, w, blocks[b].site) for w in ways}
         matches[site].append(landed)
         if blocks[b].source == "match":
@@ -189,7 +192,7 @@ def decisions(blocks, under, guards, stubs):
         if more > 0:
             # A guard copied for `A | B` fails to a different arm from each copy. That is one choice,
             # however many conditions the guard has.
-            after_copies["arm", str(set.union(*choices) - set.intersection(*choices)) if out[site] else site[1]] = more
+            after_copies[("arm", str(set.union(*choices) - set.intersection(*choices))) if out[site] else site] = more
     out.update(after_copies)
     return out
 

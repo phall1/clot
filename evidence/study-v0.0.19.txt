@@ -1,4 +1,4 @@
-v0.0.19..v0.0.22: 88428 functions, 1633 fixed by a small fix, in 608 files
+v0.0.19..0d07ddcf: 88428 functions, 1633 fixed by a small fix, in 608 files
 
 metric            overall       vs clot, 95%  same size       vs clot, 95%  top 1000
 tokens              0.756   -0.011 to +0.008      0.524   -0.045 to +0.025     13.9%
@@ -15,9 +15,9 @@ clot + calls        0.762   -0.003 to +0.011      0.540   -0.014 to +0.032     1
 
 complexity   functions   fixed  as size predicts
 1-5              58202    0.8%              0.9%
-6-10             14814    2.3%              2.2%
+6-10             14813    2.3%              2.2%
 11-15             6143    2.9%              3.2%
-16-20             3108    4.2%              4.2%
+16-20             3109    4.2%              4.2%
 21-30             2974    5.7%              5.5%
 31-50             2001    8.6%              7.6%
 51-100             943   12.9%             11.5%
