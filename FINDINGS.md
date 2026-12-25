@@ -103,12 +103,13 @@ tokens. That takes length out.
 The first period has 1,633 fixed functions out of 88,428, and the second 736 out of 93,439.
 
 **Claim 1: `clot` beats textbook McCabe. Yes overall, in both periods.** The 95% intervals of the
-difference are +.017 to +.030 and +.009 to +.025. Among functions of the same size it is ahead in the
-first period (+.025 to +.056). In the second the difference could be chance (-.006 to +.043).
+difference are +.017 to +.030 and +.009 to +.026. Among functions of the same size it is ahead in the
+first period (+.024 to +.057). In the second the difference could be chance (-.006 to +.044).
 
-**Claim 2: nothing tried beats `clot` both overall and at the same size. True, but only as written.**
-In the second period, counting lines beats it at the same size (+.015 to +.107) and ties it overall. No
-one should pick `clot` over `wc -l` because it predicts bugs better. It does not.
+**Claim 2: nothing tried beats `clot` both overall and at the same size. Not quite.** In the first
+period, counting each `?` twice did, by a little (+.003 to +.008 and +.001 to +.024). In the second
+nothing did, but counting lines beat `clot` at the same size (+.015 to +.103) and tied with it
+overall. No one should pick `clot` over `wc -l` because it predicts bugs better. It does not.
 
 Rates of fixing, beside what length alone would predict:
 
@@ -150,33 +151,32 @@ the answers are saved but cannot be asked for again. This is weak evidence, and 
 
 Between two functions of the same length, the one with more choices was the *easier* one more often
 than not. That makes sense: when much of a function is `if a { return b }`, less of it is something
-else. Counting `?` is what lifts `clot` over McCabe here. The count of `?` alone does better than chance,
-if only just: a function where many calls can fail takes more care to follow. A total of all choices does not
-tell you which of two equally long functions is harder to read.
+else. Counting `?` is what lifts `clot` over McCabe here. The count of `?` alone does better than
+chance, if only just: a function where many calls can fail takes more care to follow. A total of all
+choices does not tell you which of two equally long functions is harder to read.
 
 ## Where the number is wrong
 
 - **Flat tables.** `compiler.static_reg_name` scores 129 for `0 => "%r_0", 1 => "%r_1", ..`.
   `blood.intrinsics.id_of` scores 188 and is no harder. Of the 1,288 functions above 50, 13 are nearly
-  all match arms, and 12 of those were not touched by a small fix afterwards. The other one,
-  `blood.diag_fix`, was changed by six. Counting a whole `match` as one choice ranks fixes no better or
-  worse, so the exact count stays.
+  all match arms. Counting a whole `match` as one choice ranks fixes no better or worse, so the exact
+  count stays.
 - **Rules in a list.** Each `check()?` is a way out that a test can take, but ten in a row are read as
   one list.
-- **Straight code.** `compiler.emit_str_push_slow` scores 2, `vt.term_hard_reset` scores 2, and both were
-  fixed after v0.0.22. Of the 736 fixed functions 114 scored 3 or less. Code that makes no choices can
+- **Straight code.** Of the 736 fixed functions 114 scored 3 or less. Code that makes no choices can
   still be wrong.
 - **`provide` that fails.** When a layer can fail to start, the `provide` that uses it has a way out
   that its text does not show. See the next section.
 
 ## How the count was checked
 
-Three ways, none of which can see the others' mistakes.
+Three ways, because each has let mistakes through that another caught.
 
 **1. Against the checker's own graphs.** Blood's checker builds a control-flow graph for every body.
 [cfg-dump.patch](evidence/cfg-dump.patch) makes a Blood compiler print them, and
-[cfg.py](evidence/cfg.py) works out each cyclomatic number from the graph alone. The two must agree on
-every kind of choice, not just on the total, so that one mistake cannot hide another.
+[cfg.py](evidence/cfg.py) works out each cyclomatic number from the graph alone. The two must agree not
+only on the total but on each of five kinds of choice, so that one mistake cannot hide another: match and
+catch arms, `for`, `let else`, calls that may fail (with `??`), and everything that tests a condition.
 
 @@CFG@@
 
@@ -184,36 +184,49 @@ This is the check that changed the rules, not just the code. It showed that `f()
 failure no `?` marks, that `try f()` has a way out of its own, and that an arm below a guard often has
 nothing left to choose.
 
-The checker's graph is not one-to-one with the source. It copies cleanup onto every exit, copies a guard for
-each part of `A | B`, and compiles one `match` to several tests. `cfg.py` has to undo that. It never looks
-at the source, but its steps were worked out by looking at where the two disagreed, and that is a risk:
-a rule could be fitted to `clot`'s mistakes. Three things speak against it. The steps were settled on some
-packages before others had been compared; of the first 4,571 definitions compared after that, 2 differed, and one of
-those was a mistake in `clot`. Separate AI agents, told to break it, wrote guarded matches to break it, and found
-real mistakes that Blood's own code never shows; those are now in [zoo.blood](evidence/zoo/zoo.blood), which
-has one function for each construct. And the second and third checks know nothing about graphs from a compiler.
+The checker's graph is not one-to-one with the source. It copies cleanup onto every exit, copies a
+guard for each part of `A | B`, and compiles one `match` to several tests. `cfg.py` has to undo
+that. It never looks at the source, but its steps were worked out by looking at where the two
+disagreed, and that is a risk: a rule could be fitted to `clot`'s mistakes. What speaks against it
+is that most of the packages were compared only after the steps were settled, and that the two
+checks below know nothing about graphs from a compiler. [zoo.blood](evidence/zoo/zoo.blood) has a
+function for each construct, to run the same comparison on.
 
-Not covered: definitions that use `all`, `race` or `with_timeout`, because the compiler turns those into calls
-to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They decide 21 of the
-586,932 choices.
+Not covered: definitions that use `all`, `race` or `with_timeout`, because the compiler turns those
+into calls to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They
+decide 21 of the 586,932 choices.
 
 @@LAYERS@@
 
 **2. Against a second count.** [oracle.py](evidence/oracle.py) is a separate program in another
-language that never builds a tree. It works from brackets and keywords, and for guards it makes up concrete
-values and runs them through the arms. On all 164,114 functions the two agree on every kind of choice. They
-also agree on 1,969 functions from 4,000 files damaged at random, none of which made `clot` crash. This
-checks that `clot` does what the rules say, not that the rules are right. It takes the list of functions
+language that never builds a tree. It works from brackets and keywords. On all 164,114 functions the
+two give the same score. [damage.py](evidence/damage.py) cuts and shuffles 4,000 files at random.
+None makes `clot` crash, and of the 19,264 functions that still parse, the two disagree on one, a
+`match` that Blood itself refuses because the damage left most of its arms unreachable. This checks
+that `clot` does what the rules say, not that the rules are right. It takes the list of functions
 from `clot`.
 
-A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code of either. It agreed
-on every function in the repository, down to the place of each choice. What it could not work out from the
-text, and three places where the text was wrong, are now fixed there.
+A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code of
+either. It agreed on every function in the repository, down to the place of each choice.
 
-**3. Against random programs.** Tests in [complexity_tests.blood](clot/complexity_tests.blood) write a
-program and the graph it means at the same time, and compare the score with `edges - nodes + 2`; and write
-guarded matches over pairs, and compare with running every pair of values through the arms. They have passed for
-3,000 and 5,000 seeds.
+**3. Against random programs.** Guards are where the count is hard and where Blood's own code says
+little, since 1 choice in 500 is a guard. [guards.py](evidence/guards.py) writes random guarded
+matches over typed values, keeps the ones `blood check` accepts, and works out the true score by
+running every value of the type through the arms. Of [50,260 such functions](evidence/guards.txt),
+`clot` and the second count agree on all. Two mistakes in `clot` were found this way, after
+everything above had passed: a failed guard was charged for values that an earlier arm had already
+taken, and `.Some(A | B)` was treated as neither A nor B. The first had made two functions in Blood
+score one too many, and the second count had made the same mistake.
+
+The same run shows what reading without types costs: in 20% of these functions the types allow a
+smaller graph than the text does, and in 1 of 1,500 a larger one. These programs are written to be
+nasty. In Blood's code it takes a last `_` that only a failed guard can reach, as in
+`compiler/check/vals/call.blood` line 42, where guarded `.Some` and `.None` arms come before it. The
+checker's graph has the extra way to it too.
+
+Two tests in [complexity_tests.blood](clot/complexity_tests.blood) do the same inside Blood: they
+write a program and the graph it means at the same time, and compare the score with `edges - nodes +
+2`. They run a few seeds each time, and have passed 3,000 each (`blood test clot --seeds 0:3000`).
 
 ## What was tried and dropped
 
@@ -223,7 +236,7 @@ guarded matches over pairs, and compare with running every pair of values throug
 - **Counting `?` twice.** Slightly better in the first period (+.003 to +.008), no different in the
   second. Not worth a number that no longer means anything.
 - **Adding calls, or counting a `match` as one.** No clear difference in either period.
-- **Leaving guards alone.** Counting every arm is simpler by a hundred lines, but scores three guarded arms in a
+- **Leaving guards alone.** Counting every arm would save 150 lines, but scores three guarded arms in a
   row as five ways through where the graph has three.
 - **Points for effects, refinement types or contracts.** `needs`, `requires`, `where` and `assert`
   offer a caller no way through that a test could take: they hold or the program stops. They make a

@@ -103,8 +103,8 @@ def main():
         open(f"{root}/package.blood", "w").write('Package { name: "g", src: "src" }\n')
         open(f"{root}/src/g.blood", "w").write(HEAD + "\n".join(texts) + "\n")
         said = subprocess.run(["blood", "check", "--all-errors", "--json"], cwd=root, capture_output=True, text=True).stdout
-        refused = [re.search(r"\((g\.t\d+)", d) for d in json.loads(said)["diagnostics"]]
-        assert all(refused), said[:2000]
+        refused = [re.search(r"\((?:g:)?(g\.t\d+)", d) for d in json.loads(said)["diagnostics"]]
+        assert all(refused), said
         refused = {m[1] for m in refused}
         functions = json.loads(subprocess.run([clot, "--json", root], capture_output=True, text=True, check=True).stdout)["functions"]
         accepted = [f for f in functions if f["name"] in truth and f["name"] not in refused]

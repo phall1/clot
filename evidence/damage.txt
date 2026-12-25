@@ -1,0 +1,2 @@
+2657.blood:154 vt.bidi_mirror_bracket: clot 45, oracle 29 {'Arm': 44} {'match': -1, '=>': 29}
+4000 files, 3064 refused, 19264 functions in the rest, 1 disagreements

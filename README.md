@@ -4,15 +4,23 @@ How many ways are there through a Blood function? `clot` counts them, and shows 
 
 ```console
 $ clot blood_files
-clot.blood_files scores 12: 1, plus 2 `?`, 2 match arms, 2 `if`, 2 guards, 1 `for`, 1 `while`, 1 `??`
- --> clot/scan.blood:36:8
+clot.blood_files scores 10: 1, plus 2 match arms, 2 guards, 1 `if`, 1 `for`, 1 `while`, 1 `??`, 1 caught call
+ --> clot/scan.blood:37:9
       |
-   37 |     if !(std.sys.Fs.stat(root)?.kind is .Dir) { return [root.clone()] }
-      |     ^^                        ^ +2
    40 |     while dirs.len() > 0 {
-      |     ^^^^^ +1
+      |     ^~~~~ +1
    41 |         let dir = dirs.pop() ?? break
-      |                              ^^ +1
+      |                              ^~ +1
+   42 |         let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
+      |                       ^~~~~~~~~~~~~~~~~~~~ +1
+   43 |         for entry in entries {
+      |         ^~~ +1
+   44 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
+      |                        ^~ +1
+   46 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
+      |                 ^~~~ ^~ +2
+   47 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
+      |                 ^~~~~~~~~~~~~~~~ ^~ +2
 ```
 
 The number is McCabe's cyclomatic complexity, counted for the language Blood is: `?`, `??`,

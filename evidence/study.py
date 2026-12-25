@@ -173,6 +173,10 @@ def main():
         band = (table["clot"] >= lo) & (table["clot"] <= hi)
         print(f"{f'{lo}-{hi}' if hi < 9999 else f'{lo}+':12} {band.sum():>9} {y[band].mean():>7.1%} {predicted[band].mean():>17.1%}")
 
+    highest = [i for i in np.argsort(-table["clot"], kind="stable")[:10] if y[i]]
+    print(f"\n{(y & (table['clot'] <= 3)).sum()} fixed functions score 3 or less, and {(y & (table['clot'] > 50)).sum()} of {(table['clot'] > 50).sum()} above 50 were fixed, where size predicts {predicted[table['clot'] > 50].sum():.0f}")
+    print(f"fixed among the ten highest: {', '.join(functions[i]['name'] for i in highest) or 'none'}")
+
 
 if __name__ == "__main__":
     main()
