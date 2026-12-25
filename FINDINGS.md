@@ -1,6 +1,6 @@
 # Complexity in Blood's own code
 
-What `clot` found in the Blood repository at v0.0.22 (commit `0d07ddcf`): 5,994 files, 3,967,376
+What `clot` found in the Blood repository at v0.0.22 (commit `0d07ddcf`): 5,803 files, 3,964,814
 lines and 164,114 functions, 93,439 of them outside tests. Everything below is about those 93,439.
 The numbers come from the scripts in [evidence/](evidence), with their output beside them, and
 [the last section](#do-it-yourself) says how to run them.
@@ -178,7 +178,17 @@ Three ways, because each has let mistakes through that another caught.
 only on the total but on each of five kinds of choice, so that one mistake cannot hide another: match and
 catch arms, `for`, `let else`, calls that may fail (with `??`), and everything that tests a condition.
 
-@@CFG@@
+Of 152,418 definitions compared, holding 1,043,000 choices, 152,414 agree and 4 differ
+([cfg.txt](evidence/cfg.txt)). The checker takes an `impl` as one definition, so there are fewer of
+them than functions. The four:
+
+- Two hold a `try f()` behind an `assert false`. The checker knows that nothing gets there. `clot`
+  counts what is written, as it does for `if false`.
+- `vb_loop_refine` has a guard below a tuple pattern. After it fails, the checker tests again for a
+  case that the pattern has already ruled out. `clot` is right to leave that out.
+- A test in `toolchain/manage_tests.blood` calls `f(g(x))?` where `g` can fail too. That is one `?` for two
+  calls, and `clot` counts one. This is the only miscount left, and
+  [no tool that reads one file can see it](SPEC.md#two-ways-out-that-no-score-shows).
 
 This is the check that changed the rules, not just the code. It showed that `f() catch { .. }` hides a
 failure no `?` marks, that `try f()` has a way out of its own, and that an arm below a guard often has
@@ -192,11 +202,16 @@ is that most of the packages were compared only after the steps were settled, an
 checks below know nothing about graphs from a compiler. [zoo.blood](evidence/zoo/zoo.blood) has a
 function for each construct, to run the same comparison on.
 
-Not covered: definitions that use `all`, `race` or `with_timeout`, because the compiler turns those
-into calls to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They
+Not covered: the 37 definitions that use `all`, `race` or `with_timeout`, because the compiler turns
+those into calls to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They
 decide 21 of the 586,932 choices.
 
-@@LAYERS@@
+Also not covered: 3,630 functions with 17,278 choices. Most are in tools, benchmarks and documents
+outside the workspace, which I did not run the compiler on. The rest are methods of `impl`s for
+tuples, arrays and slices, which `cfg.py` cannot match by name.
+
+One way out was known beforehand not to be counted: 185 `provide`s in these definitions hold a layer
+that can fail to start.
 
 **2. Against a second count.** [oracle.py](evidence/oracle.py) is a separate program in another
 language that never builds a tree. It works from brackets and keywords. On all 164,114 functions the
@@ -212,14 +227,14 @@ either. It agreed on every function in the repository, down to the place of each
 **3. Against random programs.** Guards are where the count is hard and where Blood's own code says
 little, since 1 choice in 500 is a guard. [guards.py](evidence/guards.py) writes random guarded
 matches over typed values, keeps the ones `blood check` accepts, and works out the true score by
-running every value of the type through the arms. Of [50,260 such functions](evidence/guards.txt),
+running every value of the type through the arms. Of [50,253 such functions](evidence/guards.txt),
 `clot` and the second count agree on all. Two mistakes in `clot` were found this way, after
 everything above had passed: a failed guard was charged for values that an earlier arm had already
 taken, and `.Some(A | B)` was treated as neither A nor B. The first had made two functions in Blood
 score one too many, and the second count had made the same mistake.
 
 The same run shows what reading without types costs: in 20% of these functions the types allow a
-smaller graph than the text does, and in 1 of 1,500 a larger one. These programs are written to be
+smaller graph than the text does, and in 1 of 2,000 a larger one. These programs are written to be
 nasty. In Blood's code it takes a last `_` that only a failed guard can reach, as in
 `compiler/check/vals/call.blood` line 42, where guarded `.Some` and `.None` arms come before it. The
 checker's graph has the extra way to it too.
@@ -243,11 +258,26 @@ write a program and the graph it means at the same time, and compare the score w
   function easier to trust, and a score that went up with them would punish that.
 - **A limit in `clot`.** The data shows no point to put it at.
 
-@@SPEED@@
+## Speed
+
+`clot` keeps nothing between runs, so every run is a cold one. Reading, parsing and counting all of
+Blood's repository, 5,803 files and 200 MB, takes 0.47 s on 32 cores and 0.92 s on 16. With the
+files dropped from memory first it takes 0.7 s and 1.3 s, of which reading them from disk is 0.4 s
+and 1.1 s by itself. One file takes 2 to 4 ms. [bench.txt](evidence/bench.txt) has every run.
+
+On the older machine a cold disk is what keeps it above a second: a plain `cat` of the same files
+does not make it either.
 
 ## The lint rule
 
-[patch/](patch) adds `high_complexity` to `blood lint`. @@LINT@@
+[patch/](patch) adds `high_complexity` to `blood lint`. The count is the same file `clot` uses, with
+another namespace line. It costs too little to measure. Four cold lints of `pkg/toml` and
+`compiler/syntax` took 185.1 s of processor time on average without the rule and 184.8 s with it,
+and runs differ by 6 s. Counting the same files takes `clot` 0.06 s, or 0.03% of that.
+
+The rule reports the same 37 functions there as `clot --max 50`, and changes no other finding. The
+patch adds 22 tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the
+patch, and the same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
 
 The house style says never to lint a function's length. This rule does not: a thousand lines with
 no choices score 1. It is advice in the style tier, so it never fails a build.

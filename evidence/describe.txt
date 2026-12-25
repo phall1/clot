@@ -13,11 +13,11 @@
 1 in 10 scores 17 or more
 1288 score over 50, 1 in 72.5
 
-586932 choices
+586930 choices
 If          254506 43.4%
 And          76002 12.9%
 Propagate    63664 10.8%
-Arm          62583 10.7%
+Arm          62581 10.7%
 Or           53878 9.2%
 For          37304 6.4%
 While        14609 2.5%

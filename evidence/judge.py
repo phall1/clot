@@ -22,7 +22,7 @@ def main():
     measured = {key: metrics((key[0], [f]))[0] for key, f in functions.items()}
     harder = np.array([(float(p[4]) + 1 - float(p[5])) / 2 for p in pairs])
     sure = abs(harder - 0.5) > 0.2
-    print(f"{len(pairs)} pairs; the model was sure of {sure.sum()}, whichever it saw first\n")
+    print(f"{len(pairs)} pairs; averaged over both orders, the model leaned clearly one way on {sure.sum()}\n")
     rng = np.random.default_rng(1)
     draws = rng.integers(0, sure.sum(), (2000, sure.sum()))
     for name in measured[pairs[0][0], pairs[0][1]]:

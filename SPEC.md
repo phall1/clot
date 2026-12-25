@@ -153,9 +153,10 @@ in any function, so a choice in one is not counted.
 A function is named as the checker names it: the namespace, a dot and the name. A test's name is its
 title. A method is `namespace.Owner.method`, and a method of an `impl` is
 `namespace.Trait_for_Type.method`, with both types as the source spells them. With no `namespace`
-line, the name stands alone. A name with a dot in it, `fn a.f`, is already complete, unless its
-first part starts with a capital or is a type declared in the same file. Then it gets the file's
-namespace: `fn Foo.bar` is `namespace.Foo.bar`. Its line is that of its name.
+line, the name stands alone, because the package's own name is in another file. A name with a dot in
+it, `fn a.f`, is already complete, unless its first part starts with a capital or is a type declared
+in the same file. Then it gets the file's namespace: `fn Foo.bar` is `namespace.Foo.bar`. Its line
+is that of its name.
 
 Files are those that end in `.blood`, except `package.blood` and `workspace.blood`, which hold data.
 Directories whose names start with a dot are skipped, and so are links to directories. All of these are

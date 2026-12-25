@@ -1,4 +1,4 @@
-700 pairs; the model was sure of 512, whichever it saw first
+700 pairs; averaged over both orders, the model leaned clearly one way on 512
 
 tokens           agrees 0.576, 95% 0.531 to 0.618
 lines            agrees 0.474, 95% 0.433 to 0.514

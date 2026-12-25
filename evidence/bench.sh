@@ -6,6 +6,7 @@
 clot=$1
 cd "$2" || exit
 format='%es wall, %Us user, %Ss system'
+# It lists package.blood and workspace.blood too, which clot skips: 191 files with 2,562 lines.
 files() { find . -name '*.blood' -not -path '*/.*' -print0; }
 "$clot" > /dev/null
 files | xargs -0 cat | wc -lc

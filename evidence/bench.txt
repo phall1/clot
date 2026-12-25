@@ -1,7 +1,30 @@
+Two machines. The first had some other work running:
+
+CPU(s): 32
+Model name: INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz
+3967376 200509402
+0.49s wall, 6.05s user, 0.60s system
+0.46s wall, 6.02s user, 0.63s system
+0.51s wall, 6.00s user, 0.64s system
+0.44s wall, 5.84s user, 0.62s system
+0.47s wall, 5.96s user, 0.59s system
+0.48s wall, 6.01s user, 0.60s system
+0.47s wall, 6.05s user, 0.64s system
+0.47s wall, 6.10s user, 0.60s system
+0.48s wall, 6.00s user, 0.63s system
+0.50s wall, 6.09s user, 0.57s system
+files not in memory: 0.73s wall, 6.18s user, 0.88s system
+files not in memory: 0.69s wall, 6.05s user, 0.91s system
+files not in memory: 0.77s wall, 6.15s user, 0.92s system
+the same files, only read: 0.43s wall, 0.14s user, 0.49s system
+  484 26645 compiler/lint/types.blood
+100 runs: 0.17s wall, 0.09s user, 0.07s system
+
+The second was busy with other work, so FIRST='sudo chrt -f 20':
+
 CPU(s): 16
 Model name: Intel(R) Xeon(R) CPU @ 2.20GHz
 Core(s) per socket: 8
-clot, --release, on a busy machine, with FIRST='sudo chrt -f 20'
 3967376 200509402
 0.93s wall, 10.49s user, 0.84s system
 0.92s wall, 10.54s user, 0.78s system

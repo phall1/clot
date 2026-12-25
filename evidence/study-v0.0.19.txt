@@ -15,10 +15,13 @@ clot + calls        0.762   -0.003 to +0.011      0.540   -0.017 to +0.031     1
 
 complexity   functions   fixed  as size predicts
 1-5              58202    0.8%              0.9%
-6-10             14813    2.3%              2.2%
-11-15             6143    2.9%              3.2%
+6-10             14814    2.3%              2.2%
+11-15             6142    2.9%              3.2%
 16-20             3109    4.2%              4.2%
 21-30             2974    5.7%              5.5%
 31-50             2001    8.6%              7.6%
 51-100             943   12.9%             11.5%
 101+               243   19.8%             14.5%
+
+267 fixed functions score 3 or less, and 170 of 1186 above 50 were fixed, where size predicts 144
+fixed among the ten highest: bawk2.vm_exec_loop, blood.drive.qv2_run_in_resident_body
