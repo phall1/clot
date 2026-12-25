@@ -107,16 +107,22 @@ priv fn render_explained(file: File, f: Function) -> str {
 }
 
 /// A caret where each mark starts, then `~` to its end or the end of the line. Marks come in order, so
-/// one inside another is drawn over it. Other bytes become the space they take.
+/// one inside another is drawn over it. Other text becomes the space it takes.
 priv fn underline(source: str, lo: u64, hi: u64, marks: [blood.TextSpan]) -> str {
-    let row: Vec<u8> = [if source.byte(i) == '\t' { '\t' } else { ' ' } for i in lo..hi]
+    let row: Vec<str> = [if source.byte(i) == '\t' { "\t" } else { " " } for i in lo..hi]
     let end = lo
     for m in marks {
         end = std.num.max(end, std.num.min(m.hi.to_u64(), hi))
-        for i in m.lo.to_u64()..std.num.min(m.hi.to_u64(), hi) { row[i - lo] = if i == m.lo.to_u64() { '^' } else { '~' } }
+        for i in m.lo.to_u64()..std.num.min(m.hi.to_u64(), hi) { row[i - lo] = if i == m.lo.to_u64() { "^" } else { "~" } }
     }
     let out = ""
-    for i in lo..end { if std.text.is_char_boundary(source, i) { out.push(match row[i - lo] { '^' => "^", '~' => "~", '\t' => "\t", _ => " " }) } }
+    let at = lo
+    while at < end {
+        let next = std.text.next_grapheme(source, at)
+        let cells = if source.byte(at) == '\t' { 1 } else { std.text.str_width_range(source, at, next) }
+        for _ in 0..cells { out.push(row[at - lo]) }
+        at = next
+    }
     out
 }
 
@@ -124,14 +130,13 @@ priv fn underline(source: str, lo: u64, hi: u64, marks: [blood.TextSpan]) -> str
 priv struct JsonDecision { priv choice: str, priv lo: u32, priv hi: u32, priv line: u64, priv column: u64 }
 @derive(std.Json)
 priv struct JsonFunction { priv file: str, priv name: str, priv line: u64, priv complexity: u64, priv body: Vec<u32>, priv decisions: Vec<JsonDecision> }
+/// Why a file or something else that was asked for is not in the report.
 @derive(std.Json)
-priv struct JsonProblem { priv file: str, priv message: str }
+priv struct Problem { priv file: str, priv message: str }
 
 /// Every function above `max` with each of its decisions, in path and source order, one per line.
-priv fn render_json(files: [File], max: u64) -> str needs { std.tasks.Tasks } {
+priv fn render_json(files: [File], problems: Vec<Problem>, max: u64) -> str needs { std.tasks.Tasks } {
     let functions = std.tasks.par_map_dynamic(files, 4) { file => json_functions(file, max) }
-    let problems: Vec<JsonProblem> = []
-    for f in files { if f.problem is .Some(message) { problems.push(JsonProblem { file: f.path.clone(), message: message.clone() }) } }
     let rows = std.text.join([row.clone() for row in functions if !row.is_empty()], ",\n")
     "{\"version\":1,\"functions\":[\n$rows\n],\"problems\":${std.json.encode(problems)}}\n"
 }

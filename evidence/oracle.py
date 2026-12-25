@@ -2,7 +2,7 @@
 """A second count of Blood's decisions that shares nothing with clot: no parser, no tree, no Blood.
 
 It lexes a function's bytes, matches brackets, and counts tokens. `oracle.py REPORT.json ROOT`
-recounts every function in a `clot --json --all` report and prints each disagreement.
+recounts every function in a `clot --json` report and prints each disagreement.
 """
 import collections, itertools, json, multiprocessing, re, sys
 
@@ -126,13 +126,14 @@ def free_arms(texts, at, src, arrows, catch):
         alts, _ = pattern(words, 0)
         arms.append((alts, guard))
     # In a `catch`, a struct names one error among several. Every value has an arm without a guard.
-    here = [v for v in values([a for alts, _ in arms for a in alts], catch) if any(fits(alts, v) for alts, guard in arms if not guard)]
-    free = len(arms) - 1
-    for start, (alts, guard) in enumerate([([("any",)], True), *arms]):
-        if guard:  # the arms that control can go to from the top, or from below this one
-            ways = {next(i for i, (a, _) in enumerate(arms) if i >= start and fits(a, v)) for v in here if start == 0 or fits(alts, v)}
-            free -= len(ways) - 1
-    return free
+    ways = collections.defaultdict(set)
+    for v in values([a for alts, _ in arms for a in alts], catch):
+        takers = [i for i, (alts, _) in enumerate(arms) if fits(alts, v)]
+        sure = next((n for n, i in enumerate(takers) if not arms[i][1]), None)
+        if sure is not None:
+            for before, i in zip([None, *takers], takers[: sure + 1]):
+                ways[before].add(i)
+    return len(arms) - 1 - sum(len(w) - 1 for w in ways.values())
 
 
 def pattern(t, i):
@@ -161,7 +162,10 @@ def pattern(t, i):
                     fields[n], i = pattern(t, i)
                     n += 1
             i += 1
-            alts.append((head, fields or {b"": [("any",)]}))  # `Late {}` names a struct, `LATE` a constant
+            if head == b"" and len(fields) == 1 and t[i - 2] != b",":
+                alts += fields[0]  # `(A | B)` is no tuple
+            else:
+                alts.append((head, fields or {b"": [("any",)]}))  # `Late {}` names a struct, `LATE` a constant
         elif name and head not in (b"true", b"false"):
             alts.append(("any",))
         else:

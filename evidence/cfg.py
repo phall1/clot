@@ -3,8 +3,9 @@
 
 Each DUMP comes from a compiler with `cfg-dump.patch` applied: one line per checked definition, holding
 every graph the checker made for it. Its cyclomatic number is 1 plus, for each decision, its ways
-out beyond the first. Clot must give the same number for each kind of choice, not only in sum. The checker's graph is not one-to-one with the source, so these steps undo what
-it adds. None looks at the source or at what clot said.
+out beyond the first. Clot must give the same number for each of five kinds of choice, which `CLOT_CLASS`
+lists, and not only in sum. The checker's graph is not one-to-one with the source, so these steps
+undo what it adds. None looks at the source or at what clot said.
 
 1. `a || b` and `x is P` put a constant in a temporary and branch on it again. That edge goes
    straight to the side the constant picks. When the value is kept, writing 1 and writing 0 are one
@@ -19,7 +20,8 @@ it adds. None looks at the source or at what clot said.
 5. A call works or fails. Which error it was is the `catch`'s to ask, so a `try` has as many ways out
    as there are arms its failures reach.
 6. Branches nobody wrote are not counted: those of a contract, of cleanup, of waiting at the end of a
-   `scope`, inside an inlined callee, and of the loop behind `[..$parts]` in a quote. A `provide` that can fail to start is counted apart.
+   `scope`, inside an inlined callee, and of the loop behind `[..$parts]` in a quote. A `provide` that
+   can fail to start is counted apart.
 """
 import collections, json, re, sys
 
@@ -273,6 +275,7 @@ def main():
     functions = collections.defaultdict(list)
     for f in json.load(open(sys.argv[1]))["functions"]:
         name = f["name"]
+        assert f["complexity"] == len(f["decisions"]) + 1, name
         if (f["file"], name) not in alone:  # the checker answers for a whole `impl` or `layer` at once
             name = name.rsplit(".", 1)[0]
             if "_for_" in name:
@@ -305,7 +308,7 @@ def main():
         said, got = collections.Counter(), collections.Counter()
         for f in hits:
             for d in f["decisions"]:
-                said[CLOT_CLASS[d["choice"].split(".")[1]]] += 1
+                said[CLOT_CLASS.get(d["choice"].split(".")[1], "runtime")] += 1
         for (kind, _), n in sites.items():
             got[kind] += n
         if +said == +got:
@@ -317,6 +320,8 @@ def main():
     print(f"{layers} `provide`s hold a layer that can fail to start, which no score shows")
     for why, rows in sorted(skipped.items()):
         print(f"{len(rows)} definitions with {sum(r[0] for r in rows)} choices skipped: {why}")
+    unseen = [f for left in functions.values() for f in left]
+    print(f"{len(unseen)} functions with {sum(len(f['decisions']) for f in unseen)} choices in the report and in no dump")
     for _, file, name, gap in sorted(differ, key=lambda r: r[0])[: int(sys.argv[-1])]:
         print(file, name, gap, sep="\t")
 

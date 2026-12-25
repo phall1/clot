@@ -100,34 +100,40 @@ that fails. **Each of these places adds one less than the number of arms it can 
 the number of places that can lead to it and also to some later arm. A guard adds its own 1 besides.
 
 With no guards there is one place, the top, which can lead to every arm. That is 1 for each arm before the last.
-With a guard, find out what a place can lead to by trying values:
+With a guard, find out what a place can lead to by running values through the arms.
 
-- **The values.** Take one value for every combination of patterns in the `match` that some value could match
-  at once, and one that matches none of them. `A | B` counts as two patterns here. Then drop each value
-  that no arm without a guard matches: a `match` leaves nothing out, so there is no such value.
-- **The top** can lead to an arm if the arm is the first that matches some value.
-- **A guard that failed** can lead to a later arm if, for some value that the guard's own pattern matches, that
-  arm is the first after the guard to match it.
+**The values.** Take one value for every combination of patterns in the `match` that some value could match at
+once, and one that matches none of them. `A | B` stands for two patterns, at any depth: `.Some(A | B)` is
+`.Some(A)` and `.Some(B)`. Combinations of three are enough, because what matters is the arm control comes
+from, the arm it goes to and one without a guard. That keeps this fast.
+
+**Running one.** Start at the top and go through the arms in order. The first arm that matches the value is one
+that this place can lead to. If the arm has a guard, go on from below it, which is a new place. If it has none, stop.
+A value that gets past the last arm does not exist, since a `match` leaves nothing out, so forget what it did. After a
+last `_ => ?`, which matches everything, there is no such value.
 
 **What matches.** Patterns are compared as they are written, with no knowledge of types:
 
 - `_` matches everything. So does a plain name: one with no dot, and no capital first letter.
-- A tuple matches when each of its items does.
-- A variant or struct matches a value of the same name when each field written does. Two names are the
-  same when they are equal or one ends with the other at a dot, so `None`, `.None` and `Option.None` are
-  the same, but `E.Io` and `F.Io` are not.
-- A struct written `Name { .. }` also matches the value that no pattern names, when its fields all match
-  anything. `Name` is a struct and not a variant if it has no dot, or if the word before the last dot
-  starts with a small letter, as in `os.Errno { code }`. In a `catch`, a struct never does this at
-  the top: there it is one error among several.
+- A tuple matches when each of its items does. If one pattern in a place is a tuple, every value there is.
+- A variant or struct matches a value of the same name when each field written does. A field written by its
+  position is not the same as one written by its name. Two names are the same when they are equal or
+  one ends with the other at a dot, so `None`, `.None` and `Option.None` are the same, but `E.Io` and `F.Io` are not.
+- A struct written `Name { .. }` whose fields all match everything matches everything itself. `Name` is a struct
+  and not a variant if it has no dot, or if the word before the last dot does not start with a capital, as in
+  `os.Errno { code }`. The arms of a `catch` are the exception: there, a struct is one error among several.
 - A literal matches a value of the same spelling.
 - `A | B` matches when either does.
 
-**What this misses.** Knowing the types would lower the score of a guarded `match` by 1 in two cases.
-Neither occurs in the code that was [checked](FINDINGS.md#how-the-count-was-checked):
+**What this misses.** The score is that of the graph that can be drawn from the text. Someone who knows the
+types can sometimes draw a smaller one, or in rare cases a larger one:
 
-- one value spelled two ways, such as `10` and `0xA`, or a constant and its value;
-- a struct whose name looks like a variant's, such as `S.Routes { .. }`.
+- A last `_` after arms that name every variant matches nothing, but it still counts as an arm. The checker's own
+  graph has it too. Without guards, this is also what McCabe says.
+- One value can be spelled two ways, such as `10` and `0xA`, a constant and its value, or a field by position and by name.
+- A struct's name can look like a variant's, such as `S.Routes { .. }`.
+
+[FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often each happens.
 
 ## Which functions
 
@@ -140,8 +146,8 @@ in any function, so a choice in one is not counted.
 A function is named as the checker names it: the namespace, a dot and the name. A test's name is its
 title. A method is `namespace.Owner.method`, and a method of an `impl` is
 `namespace.Trait_for_Type.method`, with both types as the source spells them. With no `namespace` line,
-the name stands alone. A name with a dot in it, `fn a.f`, is already complete when its first part is a
-small-letter namespace, and gets the file's namespace when it is a type: `fn Foo.bar` is
+the name stands alone. A name with a dot in it, `fn a.f`, is already complete, unless its first part
+starts with a capital or is a type declared in the same file. Then it gets the file's namespace: `fn Foo.bar` is
 `namespace.Foo.bar`. Its line is that of its name.
 
 Files are those that end in `.blood`, except `package.blood` and `workspace.blood`, which hold data.
@@ -183,7 +189,7 @@ Every rule above is one node of `blood.Surface`, with these facts to know:
 `lo`, `hi` and `body` are byte offsets, the end excluded. `line` and `column` start at 1, and columns
 count bytes. `complexity` is always `decisions.length + 1`.
 
-Functions come in path order, then source order, and decisions by `lo`. Two decisions can share a
+Functions come in path order, then source order, and decisions by `lo`, then in source order of what holds them. Two decisions can share a
 place, since an arm can add more than 1. A file or directory that cannot be read, or a file that cannot be parsed,
 is in `problems`, and the exit code is 2. With `--max N`, only functions above `N` are printed, and the
 exit code is 1 if there is one.

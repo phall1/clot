@@ -40,7 +40,7 @@ priv fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } {
 }
 
 /// Whether `query` names `f`: its full name, or its last dotted parts.
-pub fn Function.is_named(f: Function, query: str) -> bool { f.name == query || f.name.ends_with(".$query") }
+pub fn Function.is_named(f: Function, query: str) -> bool { !query.is_empty() && (f.name == query || f.name.ends_with(".$query")) }
 
 /// Leaves only the functions that `names` asks for, and gives the names that no function has.
 priv fn keep_named(mut files: Vec<File>, names: [str]) -> Vec<str> {
@@ -52,27 +52,27 @@ priv fn keep_named(mut files: Vec<File>, names: [str]) -> Vec<str> {
     missing
 }
 
-priv fn render(files: [File], opts: Cli, by_name: bool) -> (str, bool) needs { std.tasks.Tasks } {
+priv fn render(files: [File], problems: Vec<Problem>, opts: Cli, by_name: bool) -> (str, bool) needs { std.tasks.Tasks } {
     let ranked = rank(files)
     let total = ranked.len()
     let max = opts.max ?? 0
     let over = ranked.view_of().partition_point { r => r.complexity > max }
     if opts.max is .Some(_) { ranked.truncate(over) } else if !by_name { ranked.truncate(SHOWN) }
-    let text = if opts.json { render_json(files, max) } else if by_name { render_each(files, ranked) } else { render_ranking(files, ranked, total) }
+    let text = if opts.json { render_json(files, problems, max) } else if by_name { render_each(files, ranked) } else { render_ranking(files, ranked, total) }
     (text, opts.max is .Some(_) && over > 0)
 }
 
 priv fn run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let targets = Targets.of(opts.targets)?
     let files = scan(targets.paths)
-    let problems = ["${f.path}: $message" for f in files if f.problem is .Some(message)]
-    if files.is_empty() { problems.push("no Blood files under ${std.text.join(targets.paths, ", ")}") }
+    let problems = [Problem { file: f.path.clone(), message: message.clone() } for f in files if f.problem is .Some(message)]
+    if files.is_empty() { problems.push(Problem { file: std.text.join(targets.paths, ", "), message: "no Blood files here" }) }
     if !targets.names.is_empty() {
-        for name in keep_named(mut files, targets.names) { problems.push("no path or function is named `$name`") }
+        for name in keep_named(mut files, targets.names) { problems.push(Problem { file: name.clone(), message: "no path or function has this name" }) }
     }
-    let (text, over) = render(files, opts, !targets.names.is_empty())
+    let (text, over) = render(files, problems, opts, !targets.names.is_empty())
     std.sys.Stdio.write_out(text)?
-    for p in problems { std.sys.Stdio.eprintln("clot: $p") }
+    for p in problems { std.sys.Stdio.eprintln("clot: ${p.file}: ${p.message}") }
     if !problems.is_empty() { 2 } else if over { 1 } else { 0 }
 }
 

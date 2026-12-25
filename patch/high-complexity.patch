@@ -1,9 +1,9 @@
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
-index 00000000..0ffd3602
+index 00000000..a6000cee
 --- /dev/null
 +++ b/compiler/lint/complexity.blood
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,332 @@
 +/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
 +/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
 +/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
@@ -162,137 +162,120 @@ index 00000000..0ffd3602
 +    }
 +}
 +
-+/// How many choices each arm makes. Control looks for an arm at the start, and again below each guard that
++/// How many choices each arm makes. Control looks for an arm at the top, and again below each guard that
 +/// fails; from each of those places it can go to some of the arms, and each but the last is a choice.
 +/// Without guards that is every arm but the last.
 +priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
-+    let values = arm_values(tree, choice, arms, passes_on)
++    let shapes = [Shape.each_of(tree, arm.pat) for arm in arms]
++    let leads: Vec<Vec<bool>> = [Vec.filled(arms.len() + 1, false) for _ in 0..=arms.len()]
++    for value in values_of(choice, shapes) {
++        let steps: Vec<(u64, u64)> = []
++        let place: u64 = 0
++        let ends = for i in 0..arms.len() {
++            if !takes(choice, shapes[i], value) { continue }
++            steps.push((place, i))
++            if arms[i].guard is .None { break true }
++            place = i + 1
++        } else { steps.push((place, arms.len())); passes_on }
++        // A `match` leaves nothing out, so a value that gets past every arm does not exist.
++        if ends { for (from, to) in steps { leads[from][to] = true } }
++    }
 +    let out: Vec<u64> = Vec.filled(arms.len(), 0)
-+    push_ways(mut out, [next_arm(tree, choice, arms, 0, v) for v in values])
-+    for i in 0..arms.len() {
-+        if arms[i].guard is .Some(_) { push_ways(mut out, [next_arm(tree, choice, arms, i + 1, v) for v in values if takes(tree, choice, arms[i].pat, v)]) }
++    for row in leads {
++        let ways = [i for i in 0..row.len() if row[i]]
++        for k in 1..ways.len() { out[ways[k - 1]] += 1 }
 +    }
 +    out
-+}
-+
-+priv fn push_ways(mut out: Vec<u64>, ways: Vec<u64>) {
-+    let last: u64 = 0
-+    for way in ways { last = std.num.max(last, way) }
-+    for i in 0..last { if ways.contains(i) { out[i] += 1 } }
-+}
-+
-+/// The first arm from `start` on that takes `value`; past the end is the `_ => ?` that `arms` leaves out.
-+priv fn next_arm(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], start: u64, value: [blood.SurfacePatId]) -> u64 {
-+    for i in start..arms.len() { if takes(tree, choice, arms[i].pat, value) { break i } } else { arms.len() }
 +}
 +
 +/// The values the arms can tell apart, each as the patterns that match it: one for every way the
-+/// patterns overlap, and an empty one for a value no arm names. An arm without a guard must take each,
-+/// since a `match` leaves nothing out; one that none takes is spelled out by other arms.
-+priv fn arm_values(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<Vec<blood.SurfacePatId>> {
-+    let out: Vec<Vec<blood.SurfacePatId>> = [[]]
++/// patterns overlap, and an empty one for a value no arm names. Three patterns are enough: more only
++/// make more arms match, and what matters is the arm control comes from, the arm it goes to and one
++/// without a guard.
++priv fn values_of(choice: Choice, arms: [Vec<Shape>]) -> Vec<Vec<Shape>> {
++    let out: Vec<Vec<Shape>> = [[]]
 +    for arm in arms {
-+        for alt in alternatives(tree, arm.pat) {
++        for shape in arm {
 +            for i in 0..out.len() {
-+                if takes(tree, choice, alt, out[i]) || !overlaps_all(tree, alt, out[i]) { continue }
-+                out.push(with(out[i], alt))
++                if out[i].len() == 3 || takes(choice, [shape.clone()], out[i]) || !shape.overlaps(out[i]) { continue }
++                let both = out[i].clone()
++                both.push(shape.clone())
++                out.push(both)
 +            }
 +        }
 +    }
-+    out.retain { v => passes_on || for arm in arms { if arm.guard is .None && takes(tree, choice, arm.pat, v) { break true } } else { false } }
 +    out
 +}
 +
-+/// Whether an arm's pattern matches `value`. In a `catch`, a struct names one error among several.
-+priv fn takes(tree: blood.Surface, choice: Choice, pat: blood.SurfacePatId, value: [blood.SurfacePatId]) -> bool {
-+    if !(choice is .Catch) || !value.is_empty() { return covers(tree, pat, value) }
-+    for alt in alternatives(tree, pat) { if is_plain(tree, alt) { break true } } else { false }
++/// Whether an arm matches `value`. In a `catch`, a struct names one error among several.
++priv fn takes(choice: Choice, arm: [Shape], value: [Shape]) -> bool {
++    for shape in arm { if shape.is_any() || shape.covers(value) && !(choice is .Catch && value.is_empty()) { break true } } else { false }
 +}
 +
-+priv fn alternatives(tree: blood.Surface, pat: blood.SurfacePatId) -> Vec<blood.SurfacePatId> {
-+    match tree.pats[pat.index()].kind { .Or { alts } => alts.clone(), _ => [pat] }
-+}
++/// A pattern with no `|` in it, as a name and named parts. `only` says that every value there is has
++/// this shape.
++priv struct Shape { priv name: str, priv parts: Vec<Part> = [], priv only: bool = false }
 +
-+/// Whether `wide` matches every value that all of `pats` match, as far as they are written.
-+priv fn covers(tree: blood.Surface, wide: blood.SurfacePatId, pats: [blood.SurfacePatId]) -> bool {
-+    for p in pats {
-+        if tree.pats[p.index()].kind is .Or { alts } {
-+            let rest = [q for q in pats if q != p]
-+            return for alt in alts { if !covers(tree, wide, with(rest, alt)) { break false } } else { true }
++priv struct Part { priv name: str, priv shape: Shape }
++
++/// One shape for each way to pick a side of every `|` in `pat`.
++priv fn Shape.each_of(tree: blood.Surface, pat: blood.SurfacePatId) -> Vec<Shape> {
++    match tree.pats[pat.index()].kind {
++        .Or { alts } => {
++            let out: Vec<Shape> = []
++            for alt in alts { out.append_move(Shape.each_of(tree, alt)) }
++            out
 +        }
++        .Tuple { items } => Shape { name: "()", only: true }.with_parts(tree, [blood.SurfacePatField { name: "$i", pat: items[i] } for i in 0..items.len()])
++        .Variant { path, fields, braced, .. } => Shape { name: path.clone(), only: braced && names_struct(path) }.with_parts(tree, fields)
++        .Name { path } if path.contains(".") || is_capital(path.byte(0)) => [Shape { name: path.clone() }]
++        .Name { .. } | .Wildcard => [Shape { name: "_" }]
++        .Lit { spelling } => [Shape { name: "=$spelling" }]
++        _ => [Shape { name: "=${pat.index()}" }]
 +    }
-+    match tree.pats[wide.index()].kind {
-+        .Or { alts } => for alt in alts { if covers(tree, alt, pats) { break true } } else { false }
-+        .Tuple { items } => for i in 0..items.len() { if !covers(tree, items[i], items_at(tree, pats, i)) { break false } } else { true }
-+        .Variant { path, fields, braced, .. } => {
-+            if !(if pats.is_empty() { braced && names_struct(path) } else { is_variant(tree, pats, path) }) { return false }
-+            for f in fields { if !covers(tree, f.pat, fields_at(tree, pats, f.name)) { break false } } else { true }
++}
++
++/// Parts that take anything are left out.
++priv fn Shape.with_parts(shape: Shape, tree: blood.Surface, fields: [blood.SurfacePatField]) -> Vec<Shape> {
++    let out = [shape.clone()]
++    for f in fields {
++        let next: Vec<Shape> = []
++        for part in Shape.each_of(tree, f.pat) {
++            for whole in out {
++                let more = whole.clone()
++                if !part.is_any() { more.parts.push(Part { name: f.name.clone(), shape: part.clone() }) }
++                next.push(more)
++            }
 +        }
-+        .Lit { spelling } => for p in pats { if tree.pats[p.index()].kind is .Lit { spelling: q } && spelling == q { break true } } else { false }
-+        .Name { path } => is_plain(tree, wide) || is_variant(tree, pats, path)
-+        .Wildcard => true
-+        _ => false
-+    }
-+}
-+
-+priv fn with(pats: [blood.SurfacePatId], pat: blood.SurfacePatId) -> Vec<blood.SurfacePatId> {
-+    let out = pats.to_vec()
-+    out.push(pat)
-+    out
-+}
-+
-+/// Whether some value matches `pat` and all of `pats`.
-+priv fn overlaps_all(tree: blood.Surface, pat: blood.SurfacePatId, pats: [blood.SurfacePatId]) -> bool {
-+    for p in pats { if !overlap(tree, pat, p) { break false } } else { true }
-+}
-+
-+priv fn overlap(tree: blood.Surface, a: blood.SurfacePatId, b: blood.SurfacePatId) -> bool {
-+    if is_plain(tree, a) || is_plain(tree, b) { return true }
-+    match (tree.pats[a.index()].kind, tree.pats[b.index()].kind) {
-+        (.Or { alts }, _) => for alt in alts { if overlap(tree, alt, b) { break true } } else { false }
-+        (_, .Or { .. }) => overlap(tree, b, a)
-+        (.Tuple { items }, .Tuple { items: others }) =>
-+            items.len() == others.len() && for i in 0..items.len() { if !overlap(tree, items[i], others[i]) { break false } } else { true }
-+        (.Lit { spelling }, .Lit { spelling: other }) => spelling == other
-+        (.Variant { path, fields, .. }, _) =>
-+            is_variant(tree, [b], path) && for f in fields { if !overlaps_all(tree, f.pat, fields_at(tree, [b], f.name)) { break false } } else { true }
-+        (.Name { path }, _) => is_variant(tree, [b], path)
-+        _ => false
-+    }
-+}
-+
-+/// What the tuples among `pats` ask of item `i`.
-+priv fn items_at(tree: blood.Surface, pats: [blood.SurfacePatId], i: u64) -> Vec<blood.SurfacePatId> {
-+    let out: Vec<blood.SurfacePatId> = []
-+    for p in pats {
-+        if tree.pats[p.index()].kind is .Tuple { items } && i < items.len() && !is_plain(tree, items[i]) { out.push(items[i]) }
-+    }
-+    out
-+}
-+
-+/// What the variants and structs among `pats` ask of the field `name`.
-+priv fn fields_at(tree: blood.Surface, pats: [blood.SurfacePatId], name: str) -> Vec<blood.SurfacePatId> {
-+    let out: Vec<blood.SurfacePatId> = []
-+    for p in pats {
-+        if tree.pats[p.index()].kind is .Variant { fields, .. } { for f in fields { if f.name == name && !is_plain(tree, f.pat) { out.push(f.pat) } } }
++        out = next
 +    }
 +    out
 +}
 +
 +/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
-+priv fn is_plain(tree: blood.Surface, pat: blood.SurfacePatId) -> bool {
-+    match tree.pats[pat.index()].kind {
-+        .Wildcard => true
-+        .Name { path } => !path.contains(".") && !is_capital(path.byte(0))
-+        _ => false
-+    }
++priv fn Shape.is_any(shape: Shape) -> bool { shape.name == "_" }
++
++/// Whether `shape` matches every value that all of `others` match, as far as they are written.
++priv fn Shape.covers(shape: Shape, others: [Shape]) -> bool {
++    if shape.is_any() { return true }
++    let alike = if others.is_empty() { shape.only } else { for o in others { if same_name(shape.name, o.name) { break true } } else { false } }
++    alike && for part in shape.parts { if !part.shape.covers(asked(others, part.name)) { break false } } else { true }
 +}
 +
-+/// Whether one of `pats` names the variant, struct or constant `path`.
-+priv fn is_variant(tree: blood.Surface, pats: [blood.SurfacePatId], path: str) -> bool {
-+    for p in pats {
-+        match tree.pats[p.index()].kind { .Variant { path: q, .. } | .Name { path: q } if same_variant(path, q) => break true, _ => () }
-+    } else { false }
++/// Whether some value matches `shape` and all of `others`.
++priv fn Shape.overlaps(shape: Shape, others: [Shape]) -> bool {
++    for o in others {
++        if shape.is_any() || o.is_any() { continue }
++        if !same_name(shape.name, o.name) { break false }
++        if for part in shape.parts { if !part.shape.overlaps(asked([o.clone()], part.name)) { break true } } else { false } { break false }
++    } else { true }
++}
++
++/// What `shapes` ask of the part `name`.
++priv fn asked(shapes: [Shape], name: str) -> Vec<Shape> {
++    let out: Vec<Shape> = []
++    for shape in shapes { for part in shape.parts { if part.name == name { out.push(part.shape.clone()) } } }
++    out
 +}
 +
 +/// A struct is named after a namespace, in lower case; a variant after its type, or after nothing.
@@ -305,7 +288,7 @@ index 00000000..0ffd3602
 +priv fn is_capital(c: u8) -> bool { c >= 'A' && c <= 'Z' }
 +
 +/// Whether two paths may name one variant, which can be spelled `.Some`, `Option.Some` or in full.
-+priv fn same_variant(a: str, b: str) -> bool { a == b || ends_in(a, b) || ends_in(b, a) }
++priv fn same_name(a: str, b: str) -> bool { a == b || ends_in(a, b) || ends_in(b, a) }
 +
 +priv fn ends_in(path: str, tail: str) -> bool {
 +    path.ends_with(tail) && (tail.starts_with(".") || path.len() > tail.len() && path.byte(path.len() - tail.len() - 1) == '.')
@@ -355,10 +338,10 @@ index 00000000..0ffd3602
 +}
 diff --git a/compiler/lint/complexity_tests.blood b/compiler/lint/complexity_tests.blood
 new file mode 100644
-index 00000000..84cb9c28
+index 00000000..f4e2c10f
 --- /dev/null
 +++ b/compiler/lint/complexity_tests.blood
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,357 @@
 +/// The rules one at a time, then all together: programs drawn at random with the control-flow
 +/// graph each one means, whose cyclomatic number the score must equal.
 +namespace blood.lint
@@ -668,42 +651,53 @@ index 00000000..84cb9c28
 +    }
 +}
 +
-+/// An arm over a pair. A part from 0 to 2 is `.V0` to `.V2`, and 3 is `_`.
++/// An arm over a pair. Bits 0 to 2 of a part stand for `.V0` to `.V2`, joined by `|`, and 0 for `_`.
 +@derive(Copy)
 +priv struct PairArm { priv left: u64, priv right: u64, priv guarded: bool }
 +
-+/// Whether an arm takes pair `i`, the values `i / 4` and `i % 4`. Value 3 is one that no arm names.
-+priv fn PairArm.takes(a: PairArm, i: u64) -> bool { (a.left == 3 || a.left == i / 4) && (a.right == 3 || a.right == i % 4) }
-+
-+priv fn PairArm.text(a: PairArm) -> str {
-+    let (left, right) = (if a.left == 3 { "_" } else { ".V${a.left}" }, if a.right == 3 { "_" } else { ".V${a.right}" })
-+    "($left, $right)${if a.guarded { " if b" } else { "" }} => c"
++/// Whether an arm takes the pair `i / 4` and `i % 4`. Value 3 is one that no arm names.
++priv fn PairArm.takes(a: PairArm, i: u64) -> bool {
++    (a.left == 0 || a.left >> (i / 4) & 1 == 1) && (a.right == 0 || a.right >> (i % 4) & 1 == 1)
 +}
 +
-+/// How many arms can be the next one from `start` on for some of `pairs`.
-+priv fn arms_ahead(arms: [PairArm], start: u64, pairs: [u64]) -> u64 {
-+    let ahead: Set<u64> = Set.new()
-+    for i in pairs { for k in start..arms.len() { if arms[k].takes(i) { let _ = ahead.insert(k); break } } }
-+    ahead.len()
++priv fn PairArm.text(a: PairArm) -> str { "(${part_text(a.left)}, ${part_text(a.right)})${if a.guarded { " if b" } else { "" }} => c" }
++
++priv fn part_text(part: u64) -> str {
++    if part == 0 { "_" } else { std.text.join([".V$v" for v in 0..3 if part >> v & 1 == 1], " | ") }
 +}
 +
-+test "guarded arms over pairs score the cyclomatic number of the graph every pair takes through them" (seed: u64, mut t: std.Tape) {
++/// Random arms, each of which takes a pair that no arm without a guard above it does, and all pairs together.
++priv fn random_arms(mut t: std.Tape) -> Vec<PairArm> {
 +    let arms: Vec<PairArm> = []
 +    let left = [i for i in 0..16]
-+    for _ in 0..1 + t.pick(6) {
-+        let arm = PairArm { left: t.pick(4), right: t.pick(4), guarded: t.pick(2) == 0 }
++    while !left.is_empty() {
++        let last = arms.len() == 6
++        let arm = PairArm { left: if last { 0 } else { t.pick(8) }, right: if last { 0 } else { t.pick(8) }, guarded: !last && t.pick(2) == 0 }
 +        if [i for i in left if arm.takes(i)].is_empty() { continue }
 +        if !arm.guarded { left.retain { i => !arm.takes(i) } }
 +        arms.push(arm)
 +    }
-+    if !left.is_empty() { arms.push(PairArm { left: 3, right: 3, guarded: false }) }
-+    // Nodes: the top, each guard, each arm's code and the end. Edges: to the next arm, into each guarded arm's code, and to the end.
-+    let guards = [k for k in 0..arms.len() if arms[k].guarded]
-+    let nodes = 2 + guards.len() + arms.len()
-+    let edges = arms_ahead(arms, 0, [i for i in 0..16]) + guards.len() + arms.len()
-+    for k in guards { edges += arms_ahead(arms, k + 1, [i for i in 0..16 if arms[k].takes(i)]) }
++    arms
++}
++
++test "guarded arms over pairs score the cyclomatic number of the graph every pair takes through them" (seed: u64, mut t: std.Tape) {
++    let arms = random_arms(mut t)
++    // The top is node 0 and the guard of arm `k` is `k + 1`. Each arm's code is one more node, with an
++    // edge to the end, and one from its guard if it has one.
++    let edges: Set<(u64, u64)> = Set.new()
++    for i in 0..16 {
++        let at: u64 = 0
++        for k in 0..arms.len() {
++            if !arms[k].takes(i) { continue }
++            let _ = edges.insert((at, k))
++            if !arms[k].guarded { break }
++            at = k + 1
++        }
++    }
++    let guards = [a for a in arms if a.guarded].len()
++    let nodes = 2 + guards + arms.len()
 +    let text = "match a {\n${std.text.join([a.text() for a in arms], "\n")} }"
-+    std.test.assert_eq(text, score(text)?, edges + 2 - nodes)
++    std.test.assert_eq(text, score(text)?, edges.len() + guards + arms.len() + 2 - nodes)
 +}
 diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
 index 42ff3f0f..8b0da150 100644
