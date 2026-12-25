@@ -27,7 +27,7 @@ The numbers come from the scripts in [evidence/](evidence), with their output be
 | 99% | 59 |
 | 99.9% | 156 |
 
-What makes up the scores, out of 586,932 choices:
+What makes up the scores, out of 586,930 choices:
 
 | Choice | Share | | Choice | Share |
 |---|---|---|---|---|
@@ -204,7 +204,7 @@ function for each construct, to run the same comparison on.
 
 Not covered: the 37 definitions that use `all`, `race` or `with_timeout`, because the compiler turns
 those into calls to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They
-decide 21 of the 586,932 choices.
+decide 21 of the 586,930 choices.
 
 Also not covered: 3,630 functions with 17,278 choices. Most are in tools, benchmarks and documents
 outside the workspace, which I did not run the compiler on. The rest are methods of `impl`s for
@@ -251,8 +251,8 @@ write a program and the graph it means at the same time, and compare the score w
 - **Counting `?` twice.** Slightly better in the first period (+.003 to +.008), no different in the
   second. Not worth a number that no longer means anything.
 - **Adding calls, or counting a `match` as one.** No clear difference in either period.
-- **Leaving guards alone.** Counting every arm would save 150 lines, but scores three guarded arms in a
-  row as five ways through where the graph has three.
+- **Leaving guards alone.** Counting every arm would save 150 lines, but scores three arms, two of them
+  with guards, as five ways through where the graph can have three.
 - **Points for effects, refinement types or contracts.** `needs`, `requires`, `where` and `assert`
   offer a caller no way through that a test could take: they hold or the program stops. They make a
   function easier to trust, and a score that went up with them would punish that.
@@ -287,11 +287,16 @@ no choices score 1. It is advice in the style tier, so it never fails a build.
 ```sh
 clot --json > all.json                                                # in a Blood checkout at v0.0.22
 python3 evidence/oracle.py all.json BLOOD_REPO                        # the second count
+python3 evidence/damage.py CLOT BLOOD_REPO 4000 1                     # damaged files
+python3 evidence/guards.py CLOT 60000 1976                            # guards, random and typed
+python3 evidence/describe.py all.json BLOOD_REPO                      # what the code looks like
 python3 evidence/study.py BLOOD_REPO CLOT v0.0.19 v0.0.22             # fixes, first period
 python3 evidence/study.py BLOOD_REPO CLOT v0.0.22 6ac2b7e6             # fixes, second period
 python3 evidence/judge.py BLOOD_REPO CLOT                             # the pairs, from saved answers
 evidence/bench.sh CLOT BLOOD_REPO                                     # speed
 ```
+
+The studies need `numpy`.
 
 For the graphs, apply `evidence/cfg-dump.patch` to Blood, build it with `--dev`, run its `lint` over the
 packages you want with the errors going to a file, and give that file to `cfg.py` with `all.json`.
