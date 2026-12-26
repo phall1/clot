@@ -4,25 +4,13 @@ How many choices does a Blood function make? `clot` counts them, and shows you e
 
 ```console
 $ clot blood_files
-clot.blood_files scores 11: 1, plus 2 match arms, 2 `for`, 2 guards, 1 `if`, 1 `while`, 1 `??`, 1 caught call
+clot.blood_files scores 3: 1, plus 1 `while`, 1 `??`
  --> clot/scan.blood:38:9
       |
    41 |     while dirs.len() > 0 {
       |     ^~~~~ +1
    42 |         let dir = dirs.pop() ?? break
       |                              ^~ +1
-   43 |         let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
-      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~ +1
-   44 |         for name in listing.invalid { unread.push(File { path: std.path.join(dir, std.text.from_utf8_lossy(name)), problem: .Some("its name is not UTF-8") }) }
-      |         ^~~ +1
-   45 |         for entry in listing.entries {
-      |         ^~~ +1
-   46 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
-      |                        ^~ +1
-   48 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
-      |                 ^~~~ ^~ +2
-   49 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
-      |                 ^~~~~~~~~~~~~~~~ ^~ +2
 ```
 
 The number is McCabe's cyclomatic complexity, counted for the language Blood is: `?`, `??`, `let
