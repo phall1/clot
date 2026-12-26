@@ -6,8 +6,10 @@ test "a directory gives every module in it, by path, and a path named outright i
         std.sys.Fs.create_dir("a/b")?
         std.sys.Fs.create_dir("a/.git")?
         for path in ["a/z.blood", "a/b/c.blood", "a/.git/d.blood", "a/package.blood", "a/notes.md"] { std.sys.Fs.write(path, b"fn f() {}".to_vec())? }
-        assert blood_files("a") == ["a/b/c.blood", "a/z.blood"]
-        assert blood_files("a/package.blood") == ["a/package.blood"]
+        let unread: Vec<File> = []
+        assert blood_files("a", mut unread) == ["a/b/c.blood", "a/z.blood"]
+        assert blood_files("a/package.blood", mut unread) == ["a/package.blood"]
+        assert unread.is_empty()
     }
 }
 

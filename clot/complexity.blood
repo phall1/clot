@@ -163,13 +163,15 @@ priv fn each_but_last(arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
 
 /// How many choices each arm makes. Control looks for an arm at the top, and again below each guard that
 /// fails; from each of those places it can go to some of the arms, and each but the last is a choice.
-/// A pattern of more shapes than the checker takes is not worth the time.
+/// A `match` too wide to try every value on is counted as if it had no guards.
 priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
     let shapes = shapes_of(tree, choice, arms)
     if for s in shapes { if s.len() > MOST_SHAPES { break true } } else { false } { return each_but_last(arms, passes_on) }
     // Which arms each place leads to. Place 0 is the top, and `i + 1` is below the guard of arm `i`.
     let leads: Vec<Vec<bool>> = [Vec.filled(arms.len() + 1, false) for _ in 0..=arms.len()]
-    for value in values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 }) {
+    let values = values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 })
+    if values.len() > MOST_VALUES { return each_but_last(arms, passes_on) }
+    for value in values {
         for (place, arm) in steps(arms, shapes, value, passes_on) { leads[place][arm] = true }
     }
     let out: Vec<u64> = Vec.filled(arms.len(), 0)
@@ -208,6 +210,8 @@ priv fn steps(arms: [blood.SurfaceArm], shapes: [Vec<Shape>], value: [Shape], pa
     out
 }
 
+priv const MOST_VALUES: u64 = 50000
+
 /// The values the arms can tell apart, each as the patterns that match it: one for every way the
 /// patterns overlap, and an empty one for a value no arm names. Patterns of `most` arms are enough: more
 /// only make more arms match, and what matters is the arm control comes from, the arm it goes to and
@@ -218,10 +222,11 @@ priv fn values_of(arms: [Vec<Shape>], most: u64) -> Vec<Vec<Shape>> {
         let above = out.len()
         for shape in arm {
             for i in 0..above {
-                if out[i].len() == most || !shape.overlaps_all(out[i]) || takes([shape.clone()], out[i]) { continue }
+                if out[i].len() == most || shape.is_any() || !shape.overlaps_all(out[i]) { continue }
                 let both = out[i].clone()
                 both.push(shape.clone())
                 out.push(both)
+                if out.len() > MOST_VALUES { return out }
             }
         }
     }

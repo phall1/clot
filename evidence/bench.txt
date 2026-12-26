@@ -1,26 +1,26 @@
-Two machines. The first had some other work running:
+Two machines, both busy with other work, so with FIRST='sudo chrt -f 20'. The first:
 
 CPU(s): 32
 Model name: INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz
 3967376 200509402
-0.49s wall, 6.05s user, 0.60s system
-0.46s wall, 6.02s user, 0.63s system
-0.51s wall, 6.00s user, 0.64s system
-0.44s wall, 5.84s user, 0.62s system
-0.47s wall, 5.96s user, 0.59s system
-0.48s wall, 6.01s user, 0.60s system
-0.47s wall, 6.05s user, 0.64s system
-0.47s wall, 6.10s user, 0.60s system
-0.48s wall, 6.00s user, 0.63s system
-0.50s wall, 6.09s user, 0.57s system
-files not in memory: 0.73s wall, 6.18s user, 0.88s system
-files not in memory: 0.69s wall, 6.05s user, 0.91s system
-files not in memory: 0.77s wall, 6.15s user, 0.92s system
-the same files, only read: 0.43s wall, 0.14s user, 0.49s system
+0.38s wall, 6.25s user, 0.76s system
+0.38s wall, 6.32s user, 0.75s system
+0.38s wall, 6.28s user, 0.74s system
+0.38s wall, 6.26s user, 0.75s system
+0.38s wall, 6.41s user, 0.73s system
+0.39s wall, 6.36s user, 0.76s system
+0.39s wall, 6.38s user, 0.73s system
+0.40s wall, 6.47s user, 0.78s system
+0.41s wall, 6.43s user, 0.78s system
+0.39s wall, 6.39s user, 0.74s system
+files not in memory: 0.58s wall, 6.61s user, 1.00s system
+files not in memory: 0.58s wall, 6.52s user, 1.07s system
+files not in memory: 1.09s wall, 6.56s user, 1.01s system
+the same files, only read: 1.15s wall, 0.18s user, 0.54s system
   484 26645 compiler/lint/types.blood
-100 runs: 0.17s wall, 0.09s user, 0.07s system
+100 runs: 0.19s wall, 0.10s user, 0.08s system
 
-The second was busy with other work, so FIRST='sudo chrt -f 20':
+The second, with an earlier build:
 
 CPU(s): 16
 Model name: Intel(R) Xeon(R) CPU @ 2.20GHz

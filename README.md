@@ -69,6 +69,6 @@ rest of the compiler.
 `clot/complexity.blood` is the whole analysis: it takes a parsed file and gives back the functions and
 what each one's score is made of. It reads nothing and prints nothing. The lint rule uses it as it is.
 
-It takes 0.47 s to read and score all 3,964,814 lines of the Blood repository on 32 cores, 0.92 s on
+It takes 0.39 s to read and score all 3,964,814 lines of the Blood repository on 32 cores, 0.92 s on
 16, and 2 to 4 ms for one file.
 [evidence/bench.sh](evidence/bench.sh) and [its output](evidence/bench.txt) show how that was measured.

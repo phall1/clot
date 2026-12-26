@@ -111,7 +111,9 @@ could match at once, and one that matches none of them. `A | B` stands for two p
 depth: `.Some(A | B)` is `.Some(A)` and `.Some(B)`. Combinations of three are enough, because what
 matters is the arm control comes from, the arm it goes to and one without a guard. If writing out
 the `|`s of one arm gives more than 1,024 patterns, which Blood's checker refuses, count the arms of
-that `match` as if none had a guard.
+that `match` as if none had a guard. (`clot` also gives up like this on a `match` with more than
+50,000 values to run. That limit is its own and no part of this definition. Nothing in Blood's code
+comes near it.)
 
 **Running one.** Start at the top and go through the arms in order. The first arm that matches the
 value is one that this place can lead to. If the arm has a guard, go on from below it, which is a
@@ -119,7 +121,8 @@ new place. If it has none, stop. A value that gets past the last arm does not ex
 leaves nothing out, so forget what it did. After a last `_ => ?`, which matches everything, there is
 no such value.
 
-**What matches.** Patterns are compared as they are written, with no knowledge of types:
+**What matches.** Patterns are compared as they are written, with no knowledge of types. This says
+what to do with a `match` that Blood accepts, and nothing about others:
 
 - `_` and `()` match everything. So does a plain name: one with no dot, and no capital first letter.
 - A tuple matches when each of its items does. If one pattern in a place is a tuple, every value there is.
@@ -127,7 +130,8 @@ no such value.
   pattern gives the field by position and another by name, as in `.Some(x)` and `.Some { value: x
   }`, the variant has just one field and they mean the same. Two names are the same when they are
   equal or one ends with the other at a dot, so `None`, `.None` and `Option.None` are the same, but
-  `E.Io` and `F.Io` are not.
+  `E.Io` and `F.Io` are not. A value goes by the names of all the patterns it was made from, and a pattern
+  must have the same name as each.
 - A tuple, or a struct with braces, whose parts all match everything matches everything itself,
   whatever the struct is called. A name that starts with a dot is always a variant. Any other name
   with braces is a struct if it has no other dot, or if the word before the last dot does not start
@@ -144,8 +148,9 @@ types can sometimes draw a smaller one, or in rare cases a larger one:
   the guard, but there is still taken to be a way there from the top. The checker's own graph has
   that edge too. Without guards, Blood refuses an arm that nothing can reach.
 - One value can be spelled two ways, such as `10` and `0xA`, or a constant and its value.
-- One name can stand for two types, such as `Io` and `h.Io`, and a struct can look like something else:
-  `S.Routes { .. }` like a variant, or `Late`, written without braces, like a constant.
+- One type can have two names, such as `Self` and its own, and one name can stand for two types,
+  such as `Io` and `h.Io`. A struct can also look like something else: `S.Routes { .. }` like a
+  variant, or `Late`, written without braces, like a constant.
 
 [FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often each happens.
 
@@ -206,7 +211,7 @@ count bytes. `complexity` is always `decisions.length + 1`.
 
 Functions come in path order, then source order, and decisions by `lo`. Two decisions can start at
 one place: an arm can add more than 1, and one race arm can start with a choice of its own. A file
-or directory that cannot be read, a file that cannot be parsed, a file whose name is not UTF-8, and
+or directory that cannot be read, a file that cannot be parsed, anything whose name is not UTF-8, and
 a name or path that was asked for and not found are in `problems`, and the exit code is 2. With
 `--max N`, only functions above `N` are printed, and the exit code is 1 if there is one.
 

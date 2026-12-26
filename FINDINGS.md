@@ -225,9 +225,9 @@ it. This checks that `clot` does what the rules say, not that the rules are righ
 of functions from `clot`.
 
 A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code
-of either. It agreed on every function in the repository, down to the place of each choice, and on
-52,167 random guarded matches. For the last of the five mistakes below, and for how a position and a
-name compare, it was the text that was wrong or silent, and `SPEC.md` has been corrected since.
+of either. It agreed on every function in the repository, down to the place of each choice. Where it
+and `clot` parted on random programs, it was sometimes the text that was wrong or silent, and
+`SPEC.md` has been corrected since.
 
 **3. Against random programs.** Guards are where the count is hard and where Blood's own code says
 little, since 1 choice in 500 is a guard. [guards.py](evidence/guards.py) writes random guarded
@@ -235,13 +235,20 @@ matches over typed values, keeps the ones `blood check` accepts, and works out t
 running every value of the type through the arms. Of [50,314 such functions](evidence/guards.txt),
 `clot` and the second count agree on all.
 
-This kind of check, and AI agents told to break `clot`, found five mistakes after everything above
-had passed. A failed guard was charged for values that an earlier arm had already taken; `.Some(A |
-B)` was treated as neither A nor B; `.Some(x)` and `.Some { value: x }` were taken for different
-fields; `.P(1)` for a variant with one field when it has two; and `Self { .. }` inside a tuple for a
-different type than `R { .. }`. The first and third had made three functions in Blood score too
-high. The second count had shared some of these mistakes, so agreement between the two is weaker
-evidence than it looks: what found them was working out the truth from values.
+This kind of check, and AI agents told to break `clot`, found seven mistakes after everything above
+had passed:
+
+1. A failed guard was charged for values that an earlier arm had already taken.
+2. `.Some(A | B)` was treated as neither A nor B.
+3. `.Some(x)` and `.Some { value: x }` were taken for different fields.
+4. `.P(1)` was taken to mean that the variant has just one field.
+5. `Self { .. }` inside a tuple was taken for a different type than `R { .. }`.
+6. `()` was not known to match everything.
+7. After `Io` and `g.Io` had met in one value, `h.Io` matched it too.
+
+The first and third had made three functions in Blood score too high. The second count had shared
+some of these mistakes, so agreement between the two is weaker evidence than it looks: what found
+them was working out the truth from values.
 
 The same run shows what reading without types costs: in 18% of these functions the types allow a
 smaller graph than the text does, and in 1 of 1,000 a larger one. These programs are written to be
@@ -271,11 +278,15 @@ write a program and the graph it means at the same time, and compare the score w
 ## Speed
 
 `clot` keeps nothing between runs, so every run is a cold one. Reading, parsing and counting all of
-Blood's repository, 5,803 files and 200 MB, takes 0.47 s on 32 cores and 0.92 s on 16. With the
-files dropped from memory first it takes 0.7 s and 1.3 s, of which reading them from disk is 0.4 s
-and 1.1 s by itself. One file takes 2 to 4 ms. [bench.txt](evidence/bench.txt) has every run.
+Blood's repository, 5,803 files and 200 MB, takes 0.39 s on 32 cores and 0.92 s on 16. With the
+files dropped from memory first it takes 0.6 s and 1.3 s, though one of the three such runs on 32
+cores took 1.1 s. One file takes 2 to 4 ms. [bench.txt](evidence/bench.txt) has every run.
 
-On the older machine a cold disk is what keeps it above a second: a plain `cat` of the same files
+Both machines were busy with other work, so these runs were given priority over it. Without that, on
+the 32 cores with about 100 other jobs waiting, it took 0.7 to 1.0 s. The processor time is the same
+either way, about 7 s.
+
+On 16 cores a cold disk is what keeps it above a second: a plain `cat` of the same files
 does not make it either.
 
 ## The lint rule
@@ -287,14 +298,14 @@ only", which a high score is not. The same guide plans to retire advice as a sev
 may need another one then.
 
 The count is the same file `clot` uses, with another namespace line. It costs too little to measure.
-Four cold lints of `pkg/toml` and `compiler/syntax` took 198.8 s of processor time on average
-without the rule and 197.6 s with it, and runs differ by up to 37 s. Counting the same files takes
+Four cold lints of `pkg/toml` and `compiler/syntax` took 192.6 s of processor time on average
+without the rule and 192.1 s with it, and runs differ by up to 7 s. Counting the same files takes
 `clot` 0.06 s, or 0.03% of that.
 
 Like its neighbours the rule leaves tests alone. It reports the same 17 functions there as `clot
---max 50` does outside tests, each at its name, and changes no other finding. The patch adds 24
-tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the patch, and the
-same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
+--max 50` does outside tests, each at the function's name, and changes no other finding. The patch
+adds 25 tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the patch,
+and the same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
 
 The house style says never to lint a function's length. This rule does not: a thousand lines with no
 choices score 1. In practice, though, long functions are the ones it finds. It is advice in the

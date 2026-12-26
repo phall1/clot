@@ -28,16 +28,15 @@ priv fn Targets.of(targets: [str]) -> Targets needs { std.sys.Fs } fails { std.s
 priv const BATCH: u64 = 16
 
 priv fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } {
-    let found: Vec<str> = []
+    let (found, unread): (Vec<str>, Vec<File>) = ([], [])
     // Where a path goes up, what a link leads to decides where it ends.
-    for p in paths { found.append_move(blood_files(if p.contains("..") { p.clone() } else { std.path.normalize(p) })) }
+    for p in paths { found.append_move(blood_files(if p.contains("..") { p.clone() } else { std.path.normalize(p) }, mut unread)) }
     found.sort()
     found.dedup()
     let starts = [i * BATCH for i in 0..(found.len() + BATCH - 1) / BATCH]
     let batches = std.tasks.par_map_dynamic(starts, 1) { lo => scan_files(found[lo..std.num.min(lo + BATCH, found.len())]) }
-    let files: Vec<File> = Vec.with_capacity(found.len())
-    for batch in move batches { files.append_move(move batch) }
-    files
+    for batch in move batches { unread.append_move(move batch) }
+    unread
 }
 
 /// Whether `query` names `f`: its full name, or its last dotted parts.
