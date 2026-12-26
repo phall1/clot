@@ -1,7 +1,7 @@
 # Complexity of a Blood function
 
 This document defines the number `clot` prints, precisely enough to write another tool that prints
-the same one. It speaks about the parser at commit `325a6ea5` (upstream `dev`, 2026-12-25).
+the same one. It speaks about the parser at commit `3c88b80e` (upstream `dev`, 2026-12-25).
 
 ## The definition
 

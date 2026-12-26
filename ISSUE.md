@@ -9,7 +9,7 @@ $ clot verify_op_types
 blood.prove.verify_op_types scores 932: 1, plus 482 `?`, 187 match arms, 165 `&&`, ..
 ```
 
-[The patch](https://github.com/phall1/clot/blob/main/patch/high-complexity.patch), on `325a6ea5` (upstream `dev`, 2026-12-25), adds `high_complexity` to `blood lint`, off until `blood-lint.json` says `{"complexity": 50}`. The count is one file on `blood.Surface`. Apply it and run:
+[The patch](https://github.com/phall1/clot/blob/main/patch/high-complexity.patch), on `3c88b80e` (upstream `dev`, 2026-12-25), adds `high_complexity` to `blood lint`, off until `blood-lint.json` says `{"complexity": 50}`. The count is one file on `blood.Surface`. Apply it and run:
 
 ```sh
 blood test compiler/lint/high_complexity_tests.blood compiler/lint/complexity_tests.blood

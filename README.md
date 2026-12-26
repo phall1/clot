@@ -52,13 +52,13 @@ blood test clot
 ```
 
 It needs no other package. `compiler/` is the part of Blood that holds the parser, copied from commit
-`325a6ea5` (upstream `dev`, 2026-12-25). Only its `package.blood` is changed, to leave out the rest of
+`3c88b80e` (upstream `dev`, 2026-12-25). Only its `package.blood` is changed, to leave out the rest of
 the compiler. The workspace pins toolchain 0.0.23, the latest release, which is what builds this
 snapshot.
 
 ## Adopt
 
-From a Blood checkout at `325a6ea5`:
+From a Blood checkout at `3c88b80e`:
 
 ```sh
 git apply /path/to/clot/patch/high-complexity.patch

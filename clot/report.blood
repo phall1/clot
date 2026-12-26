@@ -76,7 +76,7 @@ priv fn pad(n: u64) -> str {
     text
 }
 
-/// How rare a score is: 1 in `.1` functions of Blood at `325a6ea5` scores at least `.0`.
+/// How rare a score is: 1 in `.1` functions of Blood at `3c88b80e` scores at least `.0`.
 priv const RARITY: [(u64, u64); 5] = [(152, 1000), (60, 100), (43, 50), (26, 20), (17, 10)]
 
 priv fn render_each(files: [File], ranked: [Ranked]) -> str {
