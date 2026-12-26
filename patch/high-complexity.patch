@@ -1,46 +1,73 @@
+diff --git a/compiler/drive/cli_parse.blood b/compiler/drive/cli_parse.blood
+index 1d5ea36c..899d658f 100644
+--- a/compiler/drive/cli_parse.blood
++++ b/compiler/drive/cli_parse.blood
+@@ -1385,7 +1385,7 @@ priv fn verb_help_notes(word: str) -> Vec<str> {
+             "Caution: explicit-visibility stamps pub without guessing priv; flip-visibility is reserved for the one-shot private-by-default cutover and is disabled until the flip.",
+         ]
+         "lint" => [
+-            "Reads optional blood-lint.json at the manifest root (or current directory when no manifest root is found): allow (rule codes to disable), affine (qualified declarations skipped by unmarked_copy), lexicon (bool, default false; extends naming rules on public items beyond non-test std/ and pkg/ to all non-test paths outside the blood namespace, while multi_letter_generic stays non-test std/ with a std. prefix), and cache_keys (bool, default false; compiler-repo opt-in for advice-level cache-key rules in non-test compiler/ and pkg/core/).",
++            "Reads optional blood-lint.json at the manifest root (or current directory when no manifest root is found): allow (rule codes to disable), affine (qualified declarations skipped by unmarked_copy), lexicon (bool, default false; extends naming rules on public items beyond non-test std/ and pkg/ to all non-test paths outside the blood namespace, while multi_letter_generic stays non-test std/ with a std. prefix), cache_keys (bool, default false; compiler-repo opt-in for advice-level cache-key rules in non-test compiler/ and pkg/core/), and complexity (optional score; turns high_complexity on above it, off when absent).",
+             "Exit codes: 0 when clean or advice-only (or --fix would leave no warnings, including --dry-run), 1 on warnings, --dead findings, check failures, workspace or --frozen head/drift refusals, ambiguous private targets, or --fix errors, 2 on invalid config, CLI usage, default-store no_project/no_store, missing targets, or store, I/O, and query-fault errors.",
+         ]
+         _ => []
+diff --git a/compiler/drive/cli_parse_tests.blood b/compiler/drive/cli_parse_tests.blood
+index e5f9c036..4edfc327 100644
+--- a/compiler/drive/cli_parse_tests.blood
++++ b/compiler/drive/cli_parse_tests.blood
+@@ -1496,7 +1496,7 @@ test "cli_parse: removed placeholder flags are absent from help and fail with Un
+     let lint_help = verb_help("lint")
+     let lint_flags: str = for line in lint_help.split("\n") { if line.starts_with("flags: ") { break line.clone() } } else { "" }
+     assert has_flag_token(lint_flags, "--fix") && has_flag_token(lint_flags, "--dry-run")
+-    assert lint_help.contains("blood-lint.json") && lint_help.contains("allow") && lint_help.contains("affine") && lint_help.contains("lexicon") && lint_help.contains("multi_letter_generic") && lint_help.contains("cache_keys") && lint_help.contains("non-test compiler/ and pkg/core/") && lint_help.contains("--frozen head/drift refusals") && lint_help.contains("no_project/no_store")
++    assert lint_help.contains("blood-lint.json") && lint_help.contains("allow") && lint_help.contains("affine") && lint_help.contains("lexicon") && lint_help.contains("multi_letter_generic") && lint_help.contains("cache_keys") && lint_help.contains("complexity") && lint_help.contains("high_complexity") && lint_help.contains("non-test compiler/ and pkg/core/") && lint_help.contains("--frozen head/drift refusals") && lint_help.contains("no_project/no_store")
+     assert !verb_help("check").contains("blood-lint.json")
+     assert has_flag_token(verb_help("build"), "--emit") && !has_flag_token(verb_help("build"), "--cdylib")
+     assert !has_flag_token(verb_help("load"), "--check") && has_flag_token(verb_help("load"), "--stage-only")
 diff --git a/compiler/drive/lint/cache.blood b/compiler/drive/lint/cache.blood
-index b942405e..789dd37b 100644
+index 8105e475..65ad04cb 100644
 --- a/compiler/drive/lint/cache.blood
 +++ b/compiler/drive/lint/cache.blood
-@@ -50,6 +50,7 @@ fn lint_cache_config(cfg: blood.lint.LintConfig, mut out: Vec<u8>) {
-     bind.Pack.pack(codes, mut out.items)
+@@ -51,6 +51,7 @@ fn lint_cache_config(cfg: blood.lint.LintConfig, mut out: Vec<u8>) {
      bind.Pack.pack(affine, mut out.items)
      bind.Pack.pack(cfg.lexicon, mut out.items)
+     bind.Pack.pack(cfg.cache_keys, mut out.items)
 +    bind.Pack.pack(cfg.complexity, mut out.items)
  }
  
  /// The output format as key bytes: the same report renders differently in each.
 diff --git a/compiler/drive/lint/config.blood b/compiler/drive/lint/config.blood
-index ccb14505..22140003 100644
+index fd20cd78..9814b91e 100644
 --- a/compiler/drive/lint/config.blood
 +++ b/compiler/drive/lint/config.blood
-@@ -35,11 +35,11 @@ priv fn lint_mark_binary_pkg(mut kinds: Vec<blood.lint.PkgKind>, file: str) {
+@@ -41,11 +41,13 @@ priv struct LintFileConfig {
+     priv affine: Vec<str> = []
+     priv lexicon: bool = false
+     priv cache_keys: bool = false
++    priv complexity: Option<u64> = .None
  }
  
- @derive(std.Json)
--priv struct LintFileConfig { allow: Vec<str> = [], affine: Vec<str> = [], lexicon: bool = false }
-+priv struct LintFileConfig { allow: Vec<str> = [], affine: Vec<str> = [], lexicon: bool = false, complexity: Option<u64> = .None }
- 
--/// Project-root blood-lint.json contains {"allow": ["rule_code", ...], "affine": ["a.Declaration", ...], "lexicon": false}:
-+/// Project-root blood-lint.json contains {"allow": ["rule_code", ...], "affine": ["a.Declaration", ...], "lexicon": false, "complexity": 50}:
- /// the rules turned off, and the declarations of plain bits kept unmarked on purpose, which
--/// `unmarked_copy` never offers `copy`.
-+/// `unmarked_copy` never offers `copy`. `complexity` turns `high_complexity` on, above that score.
+-/// Project-root blood-lint.json contains {"allow": ["rule_code", ...], "affine": ["a.Declaration", ...], "lexicon": false, "cache_keys": false}:
++/// Project-root blood-lint.json contains {"allow": ["rule_code", ...], "affine": ["a.Declaration", ...], "lexicon": false, "cache_keys": false, "complexity": 50}:
+ /// the rules turned off, the declarations of plain bits kept unmarked on purpose (`unmarked_copy`
+-/// never offers `copy`), and the `lexicon` and compiler-repo `cache_keys` opt-ins. Unknown keys are rejected.
++/// never offers `copy`), the `lexicon` and compiler-repo `cache_keys` opt-ins, and the score above
++/// which `high_complexity` reports. Unknown keys are rejected.
  priv fn lint_config(mut disk: blood.drive_core.Disk, targets: Vec<str>) -> blood.lint.LintConfig needs { std.os.Libc } fails { blood.drive_core.IoFailed, blood.drive_core.Corrupt } {
      let root = cli_find_manifest_root(mut disk, targets) ?? "."
      let path = if root == "." { "blood-lint.json" } else { "$root/blood-lint.json" }
-@@ -56,5 +56,6 @@ priv fn lint_config(mut disk: blood.drive_core.Disk, targets: Vec<str>) -> blood
-     }
+@@ -63,5 +65,6 @@ priv fn lint_config(mut disk: blood.drive_core.Disk, targets: Vec<str>) -> blood
      for name in file.affine { cfg.affine.insert(name.clone()) }
      cfg.lexicon = file.lexicon
+     cfg.cache_keys = file.cache_keys
 +    cfg.complexity = file.complexity
      cfg
  }
 diff --git a/compiler/drive/lint/lint_tests.blood b/compiler/drive/lint/lint_tests.blood
-index caff819b..aeba11e3 100644
+index 8f0e13e0..39e7e152 100644
 --- a/compiler/drive/lint/lint_tests.blood
 +++ b/compiler/drive/lint/lint_tests.blood
-@@ -529,6 +529,33 @@ test "blood lint resolves a package name whose directory differs and rejects a m
+@@ -530,6 +530,33 @@ test "blood lint resolves a package name whose directory differs and rejects a m
      }
  }
  
@@ -74,7 +101,7 @@ index caff819b..aeba11e3 100644
  test "lint_k2_stream_report_with and lint_k2_nodes_in_with match across width 1 and width 4 on >= 20 defs" {
      provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
          let quiet = lc_quiet()
-@@ -999,7 +1026,7 @@ test "lint_load_config treats backslash as separator only under Windows flavor"
+@@ -996,7 +1023,7 @@ test "lint_load_config treats backslash as separator only under Windows flavor"
          blood.drive_core.disk_replace(mut mem, "ws/workspace.blood", ct_bytes("Workspace { members: [] }\n"))?
          blood.drive_core.disk_replace(mut mem, "ws/blood-lint.json", ct_bytes("{\"allow\": [\"silent_catch\"]}\n"))?
          blood.drive_core.disk_replace(mut mem, "ws/pkg/workspace.blood", ct_bytes("Workspace { members: [] }\n"))?
@@ -83,7 +110,7 @@ index caff819b..aeba11e3 100644
          blood.drive_core.disk_replace(mut mem, "ws/pkg/sub/workspace.blood", ct_bytes("Workspace { members: [] }\n"))?
          blood.drive_core.disk_replace(mut mem, "ws/pkg/sub/blood-lint.json", ct_bytes("{bad"))?
          // 1. POSIX flavor passes over a backslash operand: the root config loads, never the
-@@ -1034,6 +1061,7 @@ test "lint_load_config treats backslash as separator only under Windows flavor"
+@@ -1031,6 +1058,7 @@ test "lint_load_config treats backslash as separator only under Windows flavor"
              Result.Ok(value) => value
              Result.Err(_) => { assert false; return }
          }
@@ -91,49 +118,53 @@ index caff819b..aeba11e3 100644
          assert posix_file.lexicon && !blood.lint.LintConfig.is_allowed(posix_file, blood.lint.RuleId.SilentCatch)
          // 5. With a valid config under `ws/pkg/sub`, Windows loads its rule override while POSIX
          //    still skips the backslash operand and keeps the root config.
+@@ -1253,14 +1281,14 @@ test "lint_load_config rejects unknown keys and invalid UTF-8, and fix remaining
+         }
+         assert bad_utf8.code == 2u8 && bad_utf8.text.contains("invalid_config") && bad_utf8.text.contains("invalid UTF-8")
+ 
+-        let all_keys = "{\"allow\":[\"silent_catch\"],\"affine\":[\"app.Pair\"],\"lexicon\":true,\"cache_keys\":true}\n"
++        let all_keys = "{\"allow\":[\"silent_catch\"],\"affine\":[\"app.Pair\"],\"lexicon\":true,\"cache_keys\":true,\"complexity\":50}\n"
+         blood.drive_core.disk_replace(mut mem, "ws/blood-lint.json", ct_bytes(all_keys))?
+         let Result.Ok(ok_cfg) = lint_load_config_in(mut mem, .Posix, "ws", [], .Json) else {
+             assert false
+             return
+         }
+         assert blood.lint.LintConfig.is_allowed(ok_cfg, blood.lint.RuleId.SilentCatch)
+-        assert ok_cfg.affine.contains("app.Pair") && ok_cfg.lexicon && ok_cfg.cache_keys
++        assert ok_cfg.affine.contains("app.Pair") && ok_cfg.lexicon && ok_cfg.cache_keys && ok_cfg.complexity == .Some(50)
+     }
+ 
+     let finding = blood.lint.LintFinding {
 diff --git a/compiler/drive/lint/run.blood b/compiler/drive/lint/run.blood
-index ade8a098..b579a813 100644
+index da4b2a69..6bf7f61d 100644
 --- a/compiler/drive/lint/run.blood
 +++ b/compiler/drive/lint/run.blood
-@@ -268,7 +268,7 @@ priv fn lint_fix_run_passes(
+@@ -234,7 +234,7 @@ priv fn lint_fix_run_passes(
      let edited_set = Set.new<str>()
      for p in base_order { let _ = edited_set.insert(p.clone()) }
-     let base_rem = lint_k2_fix_left_with(report, pass0_edits.view_of(), Option.Some(edited_set.clone()), finding_paths, .Include)
--    let relint_cfg = blood.lint.LintConfig { allowed: cfg.allowed.clone(), affine: cfg.affine.clone(), lexicon: cfg.lexicon }
-+    let relint_cfg = blood.lint.LintConfig { allowed: cfg.allowed.clone(), affine: cfg.affine.clone(), lexicon: cfg.lexicon, complexity: cfg.complexity }
+     let base_left = lint_k2_fix_left_with(report, pass0_edits.view_of(), .Some(edited_set.clone()), finding_paths, .Include)
+-    let relint_cfg = blood.lint.LintConfig { allowed: cfg.allowed.clone(), affine: cfg.affine.clone(), lexicon: cfg.lexicon, cache_keys: cfg.cache_keys }
++    let relint_cfg = blood.lint.LintConfig { allowed: cfg.allowed.clone(), affine: cfg.affine.clone(), lexicon: cfg.lexicon, cache_keys: cfg.cache_keys, complexity: cfg.complexity }
      let _ = relint_cfg.allowed.insert(blood.lint.RuleId.UnwiredExport)
+     let _ = relint_cfg.allowed.insert(.CacheKeyDuplicateDomain)
      let empty_wiring = Map.new<blood_core.DefId, blood.lint.Wiring>()
-     let relint_set = match target_paths {
 diff --git a/compiler/drive/lint/select.blood b/compiler/drive/lint/select.blood
-index a1b27b61..87d05d52 100644
+index cc902220..3d8595d9 100644
 --- a/compiler/drive/lint/select.blood
 +++ b/compiler/drive/lint/select.blood
-@@ -4,20 +4,16 @@ namespace blood.drive;
- /// Package and file identity for restricting transitive local-helper checks to one file.
- priv struct LintFileKey { path: str, pkg: str }
- 
--/// Per-expression spans for `BareInterpAccess`, cloned only when that rule can read them.
-+/// Where `source` starts in its item, and per-expression spans for `BareInterpAccess`, cloned only when
-+/// that rule can read them.
- priv fn lint_subject_spans(
-     ctx: view Option<blood.diag.StoreSpanContext>,
-     source: str,
-     cfg: blood.lint.LintConfig,
- ) -> (Vec<blood.ingest.ExprSpan>, u32) {
--    if blood.lint.LintConfig.is_allowed(cfg, .BareInterpAccess)
--        || source.len() == 0 || !source.contains("$") {
--        return ([], 0)
--    }
--    match ctx {
+@@ -30,9 +30,10 @@ priv fn lint_subject_spans(
+         && !blood.lint.LintConfig.is_allowed(cfg, .BareInterpAccess)
+         && source.contains("$")
+     let want_sort_waiver = blood.lint.cache_key_needs_spans(cfg, path, source)
+-    if !want_interp && !want_sort_waiver { return ([], 0) }
++    // `high_complexity` reports at the function's name, which sits `prefix_bytes` into `source`.
++    // The spans themselves are still cloned only when a rule reads them.
+     match ctx {
 -        .Some(c) => (c.smap.expr_spans.clone(), c.smap.prefix_bytes)
--        .None => ([], 0)
--    }
-+    let .Some(c) = ctx else { return ([], 0) }
-+    if blood.lint.LintConfig.is_allowed(cfg, .BareInterpAccess) || !source.contains("$") { return ([], c.smap.prefix_bytes) }
-+    (c.smap.expr_spans.clone(), c.smap.prefix_bytes)
++        .Some(c) => if !want_interp && !want_sort_waiver { ([], c.smap.prefix_bytes) } else { (c.smap.expr_spans.clone(), c.smap.prefix_bytes) }
+         .None => ([], 0)
+     }
  }
- 
- priv fn lint_k2_same_file_name(
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
 index 00000000..15224b02
@@ -891,25 +922,24 @@ index 00000000..07b2796e
 +    std.test.assert_eq(text, score(text)?, edges.len() + guards + arms.len() + 2 - nodes)
 +}
 diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
-index 42ff3f0f..8b0da150 100644
+index bd69c203..6c6e2958 100644
 --- a/compiler/lint/fixable_tests.blood
 +++ b/compiler/lint/fixable_tests.blood
-@@ -100,10 +100,10 @@ test "separates rewrite availability from CLI fix support across every rule" {
-             assert !json.contains("\"fixable\":true")
+@@ -88,9 +88,9 @@ test "separates rewrite availability from CLI fix support across every rule" {
          }
      }
--    assert RULE_META.len() == 61
-+    assert RULE_META.len() == 62
+     assert !rule_has_fix(RuleId.UnmarkedCopy)
+-    assert RULE_META.len() == 70
++    assert RULE_META.len() == 71
      assert expr_count == 4
-     assert decl_count == 1
--    assert none_count == 56
-+    assert none_count == 57
-     assert expr_count + decl_count + none_count == RULE_META.len()
+-    assert none_count == 66
++    assert none_count == 67
+     assert expr_count + none_count == RULE_META.len()
      let gated = finding_for_fix_check(RuleId.NeedlessClone, Severity.Advice, blood.Site.Expr { id: 0 })
-     assert LintFinding.fix_availability(gated) is .None
+     assert !LintFinding.fixable(gated)
 diff --git a/compiler/lint/high_complexity_tests.blood b/compiler/lint/high_complexity_tests.blood
 new file mode 100644
-index 00000000..957a5b79
+index 00000000..51280742
 --- /dev/null
 +++ b/compiler/lint/high_complexity_tests.blood
 @@ -0,0 +1,58 @@
@@ -925,7 +955,7 @@ index 00000000..957a5b79
 +
 +test "lint HighComplexity is style advice under its own code" {
 +    assert RuleId.code(.HighComplexity) == "high_complexity"
-+    assert RuleId.ordinal(.HighComplexity) == 61
++    assert RuleId.ordinal(.HighComplexity) == 70
 +    assert RuleId.from_code("high_complexity") is .Some(r) && r.eq(.HighComplexity)
 +    assert rule_meta(.HighComplexity).severity is .Advice
 +    assert rule_meta(.HighComplexity).tier is .Style
@@ -972,20 +1002,20 @@ index 00000000..957a5b79
 +    assert lint(LintSubject { path: "a_tests.blood", ..subject }, LintConfig { complexity: .Some(50) }).count_rule(.HighComplexity) == 0
 +}
 diff --git a/compiler/lint/rules.blood b/compiler/lint/rules.blood
-index 39523bb7..9f9598f3 100644
+index 690255b9..d4ab234b 100644
 --- a/compiler/lint/rules.blood
 +++ b/compiler/lint/rules.blood
-@@ -284,6 +284,7 @@ priv fn lint_core(subject: LintSubject, cfg: LintConfig, intrinsic_only: bool) -
-         || rule_on(allowed_mask, RuleId.UiEmptyButtonBox)
+@@ -305,6 +305,7 @@ priv fn lint_core(
+         || rule_on(allowed_mask, RuleId.ManualForElse)
      if rule_on(allowed_mask, RuleId.UnsafeTextPushByte) { check_unsafe_text_push_byte(subject, mut out) }
      if rule_on(allowed_mask, RuleId.SilentTryDiscard) { check_silent_try_discard(subject, mut out) }
 +    if rule_on(allowed_mask, .HighComplexity) && cfg.complexity is .Some(max) { check_high_complexity(subject, max, mut out) }
      if subject.visibility is Visibility.Public { check_std_naming(subject, allowed_mask, cfg.lexicon, mut out) }
-     if rule_on(allowed_mask, RuleId.CheckedArithInWrapHelper)
-         || rule_on(allowed_mask, RuleId.LoopTransientBuffer)
+     let shared_perf_index = check_perf_rules(subject, allowed_mask, mut out)
+ 
 diff --git a/compiler/lint/rules/high_complexity.blood b/compiler/lint/rules/high_complexity.blood
 new file mode 100644
-index 00000000..0dc0d7d5
+index 00000000..02e5b190
 --- /dev/null
 +++ b/compiler/lint/rules/high_complexity.blood
 @@ -0,0 +1,16 @@
@@ -996,7 +1026,7 @@ index 00000000..0dc0d7d5
 +priv fn check_high_complexity(subject: LintSubject, max: u64, mut out: LintReport) {
 +    if subject.def.kind is blood.DefKind.Test || uw_is_test_file(subject.path) { return }
 +    let tree = try { blood.parse(subject.source)? } catch { blood.Rejected { .. } => return }
-+    // `source` has the item's `namespace` line put before it.
++    // `source` has a namespace line put before the item. Names in that prefix are not this item.
 +    let start = subject.source_prefix
 +    for f in functions(subject.source, tree) {
 +        if f.complexity() <= max || f.decisions.is_empty() || f.span.lo < start { continue }
@@ -1006,55 +1036,67 @@ index 00000000..0dc0d7d5
 +    }
 +}
 diff --git a/compiler/lint/types.blood b/compiler/lint/types.blood
-index eb7bf169..1c24290b 100644
+index 4d35361d..38bf774a 100644
 --- a/compiler/lint/types.blood
 +++ b/compiler/lint/types.blood
-@@ -30,6 +30,7 @@ pub enum RuleId {
-     ManualForElse, IndexedForMut, UnusedFails,
-     UiPairedOpenEnd, UiHoistedStyle, UiEmptyButtonBox, DeriveOutputConcat,
-     BareInterpAccess,
+@@ -41,6 +41,7 @@ pub enum RuleId {
+     DivergingBinaryOperand,
+     CacheKeySortInHash, CacheKeyDomainLiteral, CacheKeyDuplicateDomain, CacheKeyRawBlake3,
+     CacheKeyPushStrInHash, CacheKeyZeroHashInHash, CacheKeyTruncatedDigest, CacheKeySilentSomePack,
 +    HighComplexity,
  }
  
  /// Fixed 128-bit bitmask of `RuleId` values indexed by `RuleId.wire_ordinal()` (`0..RULE_MASK_CAP`).
-@@ -90,7 +91,7 @@ priv enum RuleScope { Intrinsic, WholeBranch }
+@@ -101,7 +102,7 @@ priv enum RuleScope { Intrinsic, WholeBranch }
  priv struct RuleMeta { rule: RuleId, tier: LintTier, severity: Severity, scope: RuleScope = RuleScope.Intrinsic }
  
  /// In `RuleId` order: `rule_meta` indexes it by `wire_ordinal()`, and a test holds the parity.
--priv const RULE_META: [RuleMeta; 61] = [
-+priv const RULE_META: [RuleMeta; 62] = [
+-priv const RULE_META: [RuleMeta; 70] = [
++priv const RULE_META: [RuleMeta; 71] = [
      RuleMeta { rule: RuleId.BoolParamFlag, tier: LintTier.Style, severity: Severity.Advice },
      RuleMeta { rule: RuleId.UnusedLocal, tier: LintTier.Correctness, severity: Severity.Warning },
      RuleMeta { rule: RuleId.ShadowedParam, tier: LintTier.Style, severity: Severity.Advice },
-@@ -169,6 +170,7 @@ priv const RULE_META: [RuleMeta; 61] = [
-     RuleMeta { rule: RuleId.UiEmptyButtonBox, tier: LintTier.Style, severity: Severity.Advice },
-     RuleMeta { rule: RuleId.DeriveOutputConcat, tier: LintTier.Style, severity: Severity.Warning },
-     RuleMeta { rule: .BareInterpAccess, tier: .Correctness, severity: .Warning },
+@@ -192,6 +193,8 @@ priv const RULE_META: [RuleMeta; 70] = [
+     RuleMeta { rule: .CacheKeyZeroHashInHash, tier: .Correctness, severity: .Advice },
+     RuleMeta { rule: .CacheKeyTruncatedDigest, tier: .Correctness, severity: .Advice },
+     RuleMeta { rule: .CacheKeySilentSomePack, tier: .Correctness, severity: .Advice },
++    // Off unless `blood-lint.json` sets `complexity`. Advice: a high score is not a bug.
 +    RuleMeta { rule: .HighComplexity, tier: .Style, severity: .Advice },
  ]
  
  @inline
-@@ -273,7 +275,7 @@ pub fn LintFinding.to_diagnostic(f: LintFinding, move span: Option<ws.FileSpan>)
- /// What a project turns off: whole rules (`allowed`), and the declarations of plain bits it keeps
+@@ -274,15 +277,17 @@ pub fn LintFinding.to_diagnostic(f: LintFinding, move span: Option<ws.FileSpan>)
+ 
+ /// What a project turns off or opts into: whole rules (`allowed`), declarations of plain bits kept
  /// unmarked on purpose (`affine`: a cursor, a reader, a generator, where a second use should be a
- /// question), which are never offered `copy`.
--pub struct LintConfig { allowed: Set<RuleId> = Set.new<RuleId>(), affine: Set<str> = Set.new<str>(), lexicon: bool = false }
-+pub struct LintConfig { allowed: Set<RuleId> = Set.new<RuleId>(), affine: Set<str> = Set.new<str>(), lexicon: bool = false, complexity: Option<u64> = .None }
+-/// question), `lexicon` naming rules, and `cache_keys` (a compiler-repo opt-in scoped to non-test
++/// question), `lexicon` naming rules, `cache_keys` (a compiler-repo opt-in scoped to non-test
+ /// `compiler/` and `pkg/core/` with four owner files (`pkg/core/{identity,cache}.blood`,
+ /// `compiler/ir/hash.blood`, `compiler/store_v2/wal.blood`) chosen from the canonical owners in
+-/// `docs/invariants.md`, not a general user-app preset).
++/// `docs/invariants.md`, not a general user-app preset), and `complexity` (turns `high_complexity`
++/// on above that score; off when absent, since no score marks where code turns bad).
+ pub struct LintConfig {
+     pub allowed: Set<RuleId> = Set.new<RuleId>()
+     pub affine: Set<str> = Set.new<str>()
+     pub lexicon: bool = false
+     pub cache_keys: bool = false
++    pub complexity: Option<u64> = .None
+ }
  pub fn LintConfig.empty() -> LintConfig { LintConfig {} }
  @inline
- pub fn LintConfig.is_allowed(cfg: LintConfig, rule: RuleId) -> bool { cfg.allowed.len() != 0 && cfg.allowed.contains(rule) }
-diff --git a/docs/blood-style.md b/docs/blood-style.md
-index 6e1682f6..57e4015c 100644
---- a/docs/blood-style.md
-+++ b/docs/blood-style.md
-@@ -226,8 +226,9 @@ Never invent 2–4 letter Hungarian/file-scope prefixes (`osw_`, `osh_`, `ohx_`)
- | `remove_front_in_loop` (advice) | `Vec.remove(0)` in loop is `O(n^2)`; index, drain back, `swap_remove(0)`, or ring buffer. |
- | `swappable_str_params` (advice) | 4+ consecutive non-`mut` `str` params (excluding `mut out`); group in struct/newtype. |
- | `redundant_is_before_match` (advice) | `if x is .Variant { match x }` with no `else`/intervening statement; bind in `is` or match once. |
-+| `high_complexity` (advice, off unless `blood-lint.json` has `{"complexity": N}`) | A body outside tests has cyclomatic complexity above `N`; move a step that makes sense alone into its own function. 1 in 73 functions here is above 50. |
+diff --git a/docs/style.md b/docs/style.md
+index 96f13e3b..39d4f1e9 100644
+--- a/docs/style.md
++++ b/docs/style.md
+@@ -209,8 +209,8 @@ Keep raw argument bytes for path-taking commands (see [`apps/btoml/main.blood`](
  
--No formatting/size lints (`compiler/print/` owns formatting); never lint function/param/file length. Fix the root: add the missing primitive/type guard first, then migrate callers.
-+No formatting/size lints (`compiler/print/` owns formatting); never lint function/param/file length (`high_complexity` counts choices, so a long body with none scores 1). Fix the root: add the missing primitive/type guard first, then migrate callers.
+ ## 7. Linting and enforcement
  
- **Planned lint governance (locked):** default rules for all repos cover real bugs and obvious waste only; the `lexicon` naming preset is a 1-line opt-in (enabled in this repo and companion repos); shareable declarative rule packs come from normal pinned `package.blood` packages (no raw URLs or procedural plugins); the four shrinking `.tsv` debt ratchets (`dual-accept`, `folder-shape`, `std-silent-clone`, `symbol`) retire after shadow-testing a Git merge-tip diff on `(rule, definition, occurrence)` (keeping `docs-budget.tsv` as a normal ceiling); and hardcoded path gates plus `Advice` severity retire once the merge-tip diff works.
+-`RULE_META` ([`compiler/lint/types.blood`](../compiler/lint/types.blood)) owns all rule codes, tiers, and severities (never copy rule tables into Markdown); [`ask.blood`](../compiler/lint/ask.blood) caches per-def checks. Warnings gate; advice guides review. No formatting or size lints (`compiler/print/` owns formatting).
++`RULE_META` ([`compiler/lint/types.blood`](../compiler/lint/types.blood)) owns all rule codes, tiers, and severities (never copy rule tables into Markdown); [`ask.blood`](../compiler/lint/ask.blood) caches per-def checks. Warnings gate; advice guides review. No formatting or size lints (`compiler/print/` owns formatting). `high_complexity` counts choices, not lines: a long body with none scores 1, and it stays off unless a repository sets a limit.
  
+-- **Config:** naming rules in [`compiler/lint/std_naming.blood`](../compiler/lint/std_naming.blood) skip `blood`/`blood.*` and today check public items in non-test `std/` and `pkg/`. Manifest-root `blood-lint.json` takes `{"lexicon": true}` (opts all non-test paths in; `multi_letter_generic` stays non-test `std/`), `{"cache_keys": true}` (compiler cache keys), and `{"allow": ["<rule>"]}`.
++- **Config:** naming rules in [`compiler/lint/std_naming.blood`](../compiler/lint/std_naming.blood) skip `blood`/`blood.*` and today check public items in non-test `std/` and `pkg/`. Manifest-root `blood-lint.json` takes `{"lexicon": true}` (opts all non-test paths in; `multi_letter_generic` stays non-test `std/`), `{"cache_keys": true}` (compiler cache keys), `{"complexity": N}` (`high_complexity` advice above that score; off when absent, because no score marks where code turns bad), and `{"allow": ["<rule>"]}`.
+ - **Autofix:** `blood lint --fix` edits only named targets (`FILE|DIR|PKG`, or whole tree when bare), validated in memory without touching unrelated dirty files. Rewrites stay explicit (`blood lint --fix`; `blood rewrite (--pass NAME | RULES.blood)` on Linux/macOS), never silent on edit.
+ - **Governance *(target, locked)*:** default rules cover real bugs and obvious waste only; `lexicon` stays a 1-line opt-in (on here and in companion repos); shareable declarative rule packs come from pinned `package.blood` packages (no raw URLs or procedural plugins). The four shrinking `.tsv` ratchets (`dual-accept`, `folder-shape`, `std-silent-clone`, `symbol`) retire after shadow-testing a Git merge-tip diff on `(rule, definition, occurrence)` (`tools/docs-budget.tsv` stays), then hardcoded path gates and `Advice` retire.

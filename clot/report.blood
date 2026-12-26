@@ -76,8 +76,8 @@ priv fn pad(n: u64) -> str {
     text
 }
 
-/// How rare a score is: 1 in `.1` functions of Blood v0.0.22 scores at least `.0`.
-priv const RARITY: [(u64, u64); 5] = [(157, 1000), (60, 100), (43, 50), (26, 20), (17, 10)]
+/// How rare a score is: 1 in `.1` functions of Blood at `25aacbd1` scores at least `.0`.
+priv const RARITY: [(u64, u64); 5] = [(152, 1000), (59, 100), (42, 50), (25, 20), (16, 10)]
 
 priv fn render_each(files: [File], ranked: [Ranked]) -> str {
     std.text.join([render_explained(files[r.file], files[r.file].functions[r.function]) for r in ranked], "\n")

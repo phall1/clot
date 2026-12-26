@@ -7,7 +7,7 @@ in seven of the choices in this repository, and counts each `while` twice.
 
 ```console
 $ clot verify_op_types
-blood.prove.verify_op_types scores 921: 1, plus 474 `?`, 185 match arms, 166 `&&`, ..
+blood.prove.verify_op_types scores 932: 1, plus 482 `?`, 187 match arms, 165 `&&`, ..
 ```
 
 - [Compared with your checker's control-flow graphs](https://github.com/phall1/clot/blob/main/FINDINGS.md#how-the-count-was-checked):
@@ -16,8 +16,8 @@ blood.prove.verify_op_types scores 921: 1, plus 474 `?`, 185 match arms, 166 `&&
   [The data](https://github.com/phall1/clot/blob/main/FINDINGS.md) shows both.
 - The whole repository takes 0.4 s on 32 cores.
 
-[The patch](https://github.com/phall1/clot/blob/main/patch/high-complexity.patch), on v0.0.22, adds `high_complexity` to `blood lint`,
-off until `blood-lint.json` says `{"complexity": 50}`. 1 in 73 functions here is above that. The count is one pure file on
-`blood.Surface`, costs about 0.03% of a cold lint, and has tests.
+[The patch](https://github.com/phall1/clot/blob/main/patch/high-complexity.patch), on `25aacbd1` (upstream `dev`, 2026-12-25), adds `high_complexity` to `blood lint`,
+off until `blood-lint.json` says `{"complexity": 50}`. 1 in 74 functions there is above that. The count is one pure file on
+`blood.Surface`, and has tests (`blood test compiler/lint/high_complexity_tests.blood` passes on toolchain 0.0.23).
 
 It is MIT. Take it, or take the parts you like.

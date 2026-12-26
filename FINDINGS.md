@@ -1,13 +1,14 @@
 # Complexity in Blood's own code
 
-What `clot` found in the Blood repository at v0.0.22 (commit `0d07ddcf`): 5,803 files, 3,964,814
-lines and 164,114 functions, 93,439 of them outside tests. Everything below is about those 93,439.
-The numbers come from the scripts in [evidence/](evidence), with their output beside them, and
-[the last section](#do-it-yourself) says how to run them.
+What `clot` found in the Blood repository at commit `25aacbd1` (upstream `dev`, 2026-12-25): 6,024
+files, 4,290,428 lines and 172,989 functions, 97,105 of them outside tests. The snapshot below is
+that tree. The study of which functions get fixed was measured at v0.0.22 and is unchanged; its
+numbers are labeled as such. One file, `releases/migrations/to-0.0.24.blood`, is data for a future
+release and the parser refuses it. Everything in the snapshot is about those 97,105.
 
 ## In short
 
-- Half of Blood's functions score 3 or less, 90% score 16 or less, and 1 in 73 scores over 50.
+- Half of Blood's functions score 3 or less, 90% score 16 or less, and 1 in 74 scores over 50.
 - Functions with a higher score get fixed more often. `clot` ranks them better than textbook
   McCabe does, by a small margin that held in both periods measured. Between functions of the same
   length, it held in only one.
@@ -26,46 +27,46 @@ The numbers come from the scripts in [evidence/](evidence), with their output be
 | 90% | 16 |
 | 95% | 25 |
 | 99% | 59 |
-| 99.9% | 156 |
+| 99.9% | 151 |
 
-What makes up the scores, out of 586,930 choices:
+What makes up the scores, out of 605,307 choices:
 
 | Choice | Share | | Choice | Share |
 |---|---|---|---|---|
-| `if` | 43.4% | | `while` | 2.5% |
-| `&&` | 12.9% | | `let else` | 2.0% |
-| `?` | 10.8% | | `??` | 1.2% |
-| match arm | 10.7% | | `try f()` | 0.5% |
-| `\|\|` | 9.2% | | guard, catch arm | 0.2% each |
-| `for` | 6.4% | | everything else | 0.1% |
+| `if` | 43.2% | | `while` | 2.4% |
+| `&&` | 13.0% | | `let else` | 2.1% |
+| `?` | 10.9% | | `??` | 1.1% |
+| match arm | 10.7% | | `try f()` | 0.6% |
+| `\|\|` | 9.2% | | guard 0.3%, catch arm 0.2% |
+| `for` | 6.3% | | everything else | 0.1% |
 
 One choice in seven (`?`, `??`, `let else`, `try f()`, guards) is one that textbook McCabe does not
 see.
 
 Large scores gather where the work is translating or checking one instruction at a time. In
-`compiler/prove` 3.8% of functions are over 50, in `apps/bawk2` 4.2% and in `pkg/grammar` 4.8%. In
+`compiler/prove` 3.8% of functions are over 50, in `apps/bawk2` 4.1% and in `pkg/grammar` 4.8%. In
 `std` it is 0.4%.
 
 ## The highest scores
 
 | Score | Lines | Function | Mostly |
 |---|---|---|---|
-| 921 | 897 | `blood.prove.verify_op_types` | 474 `?`, 185 match arms |
+| 932 | 919 | `blood.prove.verify_op_types` | 482 `?`, 187 match arms |
 | 609 | 806 | `blood.prove.verify_bir_own_cfg_stats` | 286 `if`, 163 `&&` |
 | 497 | 1,052 | `binsec_harness.main` | 430 `&&` |
+| 481 | 1,172 | `blood.drive.qv2_run_in_resident_body` | 195 `if`, 180 `&&` |
 | 480 | 1,002 | `bawk2.opt_nl_try_extract_one` | 207 `if`, 91 `\|\|` |
 | 476 | 834 | `bdev.kz_strip_slice` | 240 `if`, 171 `&&` |
 | 467 | 922 | `grammar.compile_schema_node_inner` | 192 `if`, 95 `\|\|` |
 | 439 | 1,197 | `compiler.fl_layout_run_with` | 156 `if`, 96 `for` |
-| 404 | 941 | `blood.drive.qv2_run_in_resident_body` | 162 `if`, 153 `&&` |
-| 394 | 857 | `bawk2.vm_exec_loop` | 197 `if`, 119 `&&` |
-| 355 | 407 | `blood.prove.vb_transfer_bin` | 132 `if`, 123 `&&` |
+| 395 | 861 | `bawk2.vm_exec_loop` | 198 `if`, 119 `&&` |
+| 361 | 710 | `blood.drive.parse_verb_operands` | 144 `if`, 59 `\|\|` |
 
 These are not ten of the same thing.
 
 `verify_op_types` is one `match` over every instruction, and each arm is a short list of rules, each
 ending in `?`. You can read any arm without the others. It needs a lot of tests, since each rule is
-a way to be refused, but it is much easier to read than a 921 suggests.
+a way to be refused, but it is much easier to read than a 932 suggests.
 
 `binsec_harness.main` is one long run of checks in a straight line. Its 430 `&&` join results.
 
@@ -74,9 +75,9 @@ and moves it, in one body whose variables live for a thousand lines. `fl_layout_
 `verify_bir_own_cfg_stats` are built the same way: several passes in a row, each with its own loops,
 that could each be a function.
 
-None of this says these functions are wrong. Only two of the ten were touched by a small fix between
-v0.0.22 and the head of `dev` on the day it was fetched. (`qv2_run_in_resident_body` and
-`vb_transfer_bin`.)
+None of this says these functions are wrong. Of the ten highest at v0.0.22, only two were touched by
+a small fix before the head of `dev` fetched for that study (`qv2_run_in_resident_body` and
+`vb_transfer_bin`). `vb_transfer_bin` has since left this list; `parse_verb_operands` has entered it.
 
 ## Does it find the functions that get fixed?
 
@@ -129,7 +130,7 @@ There is no step in this table where code turns bad, so there is no natural limi
 there may be something that length does not explain: 48 functions were fixed where length predicts 35,
 and 22 where it predicts 15. With numbers that small, take it as a hint.
 
-**Why 50 is a reasonable limit.** It is a choice of how much to report. The 1,288 functions above 50 are
+**Why 50 is a reasonable limit.** It is a choice of how much to report. At v0.0.22 the 1,288 functions above 50 were
 1.4% of all functions, and took 10.4% of the small fixes in the first period and 9.5% in the second.
 Length alone would have given them 8.8% and 8.5%.
 
@@ -159,7 +160,7 @@ choices does not tell you which of two equally long functions is harder to read.
 ## Where the number is wrong
 
 - **Flat tables.** `compiler.static_reg_name` scores 129 for `0 => "%r_0", 1 => "%r_1", ..`.
-  `blood.intrinsics.id_of` scores 188 and is no harder. Of the 1,288 functions above 50, 13 are nearly
+  `blood.intrinsics.id_of` scores 191 and is no harder. Of the 1,319 functions above 50, 14 are nearly
   all match arms. Counting a whole `match` as one choice ranks fixes no better or worse, so the exact
   count stays.
 - **Rules in a list.** Each `check()?` is a way out that a test can take, but ten in a row are read as
@@ -277,7 +278,7 @@ write a program and the graph it means at the same time, and compare the score w
 
 ## Speed
 
-`clot` keeps nothing between runs, so every run is a cold one. Reading, parsing and counting all of
+`clot` keeps nothing between runs, so every run is a cold one. At v0.0.22, reading, parsing and counting all of
 Blood's repository, 5,803 files and 200 MB, takes 0.39 s on 32 cores and 0.92 s on 16. With the
 files dropped from memory first it takes 0.6 s and 1.3 s, though one of the three such runs on 32
 cores took 1.1 s. One file takes 2 to 4 ms. [bench.txt](evidence/bench.txt) has every run.
@@ -289,23 +290,29 @@ either way, about 7 s.
 On 16 cores a cold disk is what keeps it above a second: a plain `cat` of the same files
 does not make it either.
 
+The later tree, commit `25aacbd1`, scored in 0.71–1.01 s on 32 cores with the files already in
+memory, about 6.9 s of processor time. That is one machine, three warm runs, not the bench above.
+
 ## The lint rule
 
-[patch/](patch) adds `high_complexity` to `blood lint`. It is off until `blood-lint.json` says
-`{"complexity": 50}`, or another limit. Two things ask for that. The data shows no limit that is
-right for everyone, and Blood's style guide keeps the default rules to "real bugs and obvious waste
-only", which a high score is not. The same guide plans to retire advice as a severity, so the rule
-may need another one then.
+[patch/](patch) adds `high_complexity` to `blood lint`, regenerated against commit `25aacbd1`. It is
+off until `blood-lint.json` says `{"complexity": 50}`, or another limit. Two things ask for that. The
+data shows no limit that is right for everyone, and Blood's style guide keeps the default rules to
+"real bugs and obvious waste only", which a high score is not. The same guide plans to retire advice
+as a severity, so the rule may need another one then. `git apply --check` succeeds on that commit.
+`blood test compiler/lint/high_complexity_tests.blood compiler/lint/complexity_tests.blood` passes on
+toolchain 0.0.23 (24 tests). The seeded count inside that package also passed 200 seeds.
 
-The count is the same file `clot` uses, with another namespace line. It costs too little to measure.
-Four cold lints of `pkg/toml` and `compiler/syntax` took 192.6 s of processor time on average
+The count is the same file `clot` uses, with another namespace line. At v0.0.22 it cost too little to
+measure. Four cold lints of `pkg/toml` and `compiler/syntax` took 192.6 s of processor time on average
 without the rule and 192.1 s with it, and runs differ by up to 7 s. Counting the same files takes
-`clot` 0.06 s, or 0.03% of that.
+`clot` 0.06 s, or 0.03% of that. That overhead was not measured again on `25aacbd1`.
 
-Like its neighbours the rule leaves tests alone. It reports the same 17 functions there as `clot
---max 50` does outside tests, each at the function's name, and changes no other finding. The patch
-adds 25 tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the patch,
-and the same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
+Like its neighbours the rule leaves tests alone. On v0.0.22 it reported the same 17 functions there as
+`clot --max 50` did outside tests, each at the function's name, and changed no other finding. The patch
+carries the count's tests plus the rule's own. On the machine used for v0.0.22, 18 of the 475 tests of
+`compiler/lint` failed without the patch, and the same 18 failed with it. [lint.txt](evidence/lint.txt)
+has those runs. The full `compiler/lint` suite was not re-run on `25aacbd1`.
 
 The house style says never to lint a function's length. This rule does not: a thousand lines with no
 choices score 1. In practice, though, long functions are the ones it finds. It is advice in the
@@ -315,7 +322,7 @@ such as `static_reg_name` would want.
 ## Do it yourself
 
 ```sh
-clot --json > all.json                                                # in a Blood checkout at v0.0.22
+clot --json > all.json                                                # in a Blood checkout at 25aacbd1
 python3 evidence/oracle.py all.json BLOOD_REPO                        # the second count
 python3 evidence/damage.py CLOT BLOOD_REPO 4000 1                     # damaged files
 python3 evidence/guards.py CLOT 60000 1976                            # guards, random and typed

@@ -47,7 +47,7 @@ Exit code 2 means a file could not be read or parsed, or nothing has the name yo
 
 ## Build
 
-With Blood 0.0.22, from this directory:
+With Blood 0.0.23, from this directory:
 
 ```sh
 blood build --release clot.main -o clot-bin
@@ -55,8 +55,9 @@ blood test clot
 ```
 
 It needs no other package. `compiler/` is the part of Blood that holds the parser, copied from commit
-`0d07ddcf`, the one Blood 0.0.22 was built from. Only its `package.blood` is changed, to leave out the
-rest of the compiler.
+`25aacbd1` (upstream `dev`, 2026-12-25). Only its `package.blood` is changed, to leave out the rest of
+the compiler. The workspace pins toolchain 0.0.23, the latest release, which is what builds this
+snapshot.
 
 ## Read
 
@@ -69,6 +70,8 @@ rest of the compiler.
 `clot/complexity.blood` is the whole analysis: it takes a parsed file and gives back the functions and
 what each one's score is made of. It reads nothing and prints nothing. The lint rule uses it as it is.
 
-It takes 0.39 s to read and score all 3,964,814 lines of the Blood repository on 32 cores, 0.92 s on
-16, and 2 to 4 ms for one file.
-[evidence/bench.sh](evidence/bench.sh) and [its output](evidence/bench.txt) show how that was measured.
+Scoring the Blood repository at `25aacbd1` (4,290,428 lines) took 0.71–1.01 s on 32 cores, about 6.9 s
+of processor time, with the files already in memory. The same measurement at v0.0.22 was 0.39 s on 32
+cores and 0.92 s on 16, and 2 to 4 ms for one file.
+[evidence/bench.sh](evidence/bench.sh) and [its output](evidence/bench.txt) show how that earlier run
+was measured.
