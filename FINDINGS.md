@@ -13,8 +13,9 @@ The numbers come from the scripts in [evidence/](evidence), with their output be
   length, it held in only one.
 - **Counting tokens does as well as `clot`.** Long functions have many choices, and most of what
   any complexity score knows about fixes is how long the function is.
-- So treat the score as what it is: the number of ways through a function, and so the number of
-  tests it takes to try each choice once. That part is exact. It is not a measure of quality.
+- So treat the score as what it is: 1 plus the choices in a function, which is the number of
+  independent paths through its graph. That many tests are always enough to go every way once at
+  every choice, and fewer often do. It is not a measure of quality.
 
 ## What the code looks like
 
@@ -43,7 +44,7 @@ see.
 
 Large scores gather where the work is translating or checking one instruction at a time. In
 `compiler/prove` 3.8% of functions are over 50, in `apps/bawk2` 4.2% and in `pkg/grammar` 4.8%. In
-`std`, the largest part by far, it is 0.4%.
+`std` it is 0.4%.
 
 ## The highest scores
 
@@ -63,8 +64,8 @@ Large scores gather where the work is translating or checking one instruction at
 These are not ten of the same thing.
 
 `verify_op_types` is one `match` over every instruction, and each arm is a short list of rules, each
-ending in `?`. You can read any arm without the others. It needs a lot of tests, since each rule is a
-way to be refused, but it is much easier to read than a 921 suggests.
+ending in `?`. You can read any arm without the others. It needs a lot of tests, since each rule is
+a way to be refused, but it is much easier to read than a 921 suggests.
 
 `binsec_harness.main` is one long run of checks in a straight line. Its 430 `&&` join results.
 
@@ -128,7 +129,7 @@ There is no step in this table where code turns bad, so there is no natural limi
 there may be something that length does not explain: 48 functions were fixed where length predicts 35,
 and 22 where it predicts 15. With numbers that small, take it as a hint.
 
-**Why the lint rule says 50.** It is a choice of how much to report. The 1,288 functions above 50 are
+**Why 50 is a reasonable limit.** It is a choice of how much to report. The 1,288 functions above 50 are
 1.4% of all functions, and took 10.4% of the small fixes in the first period and 9.5% in the second.
 Length alone would have given them 8.8% and 8.5%.
 
@@ -200,7 +201,9 @@ that. It never looks at the source, but its steps were worked out by looking at 
 disagreed, and that is a risk: a rule could be fitted to `clot`'s mistakes. What speaks against it
 is that most of the packages were compared only after the steps were settled, and that the two
 checks below know nothing about graphs from a compiler. [zoo.blood](evidence/zoo/zoo.blood) has a
-function for each construct, to run the same comparison on.
+function for each construct, to run the same comparison on. `cfg.py` can also be wrong the other
+way: on some guards below `A | B` it reports a difference where there is none. That does not happen
+in Blood's own code.
 
 Not covered: the 37 definitions that use `all`, `race` or `with_timeout`, because the compiler turns
 those into calls to its scheduler. The rules for `race` and `with_timeout` stand on argument alone. They
@@ -216,25 +219,32 @@ that can fail to start.
 **2. Against a second count.** [oracle.py](evidence/oracle.py) is a separate program in another
 language that never builds a tree. It works from brackets and keywords. On all 164,114 functions the
 two give the same score. [damage.py](evidence/damage.py) cuts and shuffles 4,000 files at random.
-None makes `clot` crash, and of the 19,264 functions that still parse, the two disagree on one, a
-`match` that Blood itself refuses because the damage left most of its arms unreachable. This checks
-that `clot` does what the rules say, not that the rules are right. It takes the list of functions
-from `clot`.
+None makes `clot` crash, and of the 19,264 functions that still parse, the two disagree on 2. In
+both, the damage turned a pattern into one that matches everything, and Blood refuses the arms below
+it. This checks that `clot` does what the rules say, not that the rules are right. It takes the list
+of functions from `clot`.
 
-A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code of
-either. It agreed on every function in the repository, down to the place of each choice.
+A third count was written from [SPEC.md](SPEC.md) alone, by an AI agent that had not seen the code
+of either. It agreed on every function in the repository, down to the place of each choice, and on
+52,167 random guarded matches. For the last of the five mistakes below, and for how a position and a
+name compare, it was the text that was wrong or silent, and `SPEC.md` has been corrected since.
 
 **3. Against random programs.** Guards are where the count is hard and where Blood's own code says
 little, since 1 choice in 500 is a guard. [guards.py](evidence/guards.py) writes random guarded
 matches over typed values, keeps the ones `blood check` accepts, and works out the true score by
-running every value of the type through the arms. Of [50,253 such functions](evidence/guards.txt),
-`clot` and the second count agree on all. Two mistakes in `clot` were found this way, after
-everything above had passed: a failed guard was charged for values that an earlier arm had already
-taken, and `.Some(A | B)` was treated as neither A nor B. The first had made two functions in Blood
-score one too many, and the second count had made the same mistake.
+running every value of the type through the arms. Of [50,314 such functions](evidence/guards.txt),
+`clot` and the second count agree on all.
 
-The same run shows what reading without types costs: in 20% of these functions the types allow a
-smaller graph than the text does, and in 1 of 2,000 a larger one. These programs are written to be
+This kind of check, and AI agents told to break `clot`, found five mistakes after everything above
+had passed. A failed guard was charged for values that an earlier arm had already taken; `.Some(A |
+B)` was treated as neither A nor B; `.Some(x)` and `.Some { value: x }` were taken for different
+fields; `.P(1)` for a variant with one field when it has two; and `Self { .. }` inside a tuple for a
+different type than `R { .. }`. The first and third had made three functions in Blood score too
+high. The second count had shared some of these mistakes, so agreement between the two is weaker
+evidence than it looks: what found them was working out the truth from values.
+
+The same run shows what reading without types costs: in 18% of these functions the types allow a
+smaller graph than the text does, and in 1 of 1,000 a larger one. These programs are written to be
 nasty. In Blood's code it takes a last `_` that only a failed guard can reach, as in
 `compiler/check/vals/call.blood` line 42, where guarded `.Some` and `.None` arms come before it. The
 checker's graph has the extra way to it too.
@@ -251,12 +261,12 @@ write a program and the graph it means at the same time, and compare the score w
 - **Counting `?` twice.** Slightly better in the first period (+.003 to +.008), no different in the
   second. Not worth a number that no longer means anything.
 - **Adding calls, or counting a `match` as one.** No clear difference in either period.
-- **Leaving guards alone.** Counting every arm would save 150 lines, but scores three arms, two of them
+- **Leaving guards alone.** Counting every arm would save 170 lines, but scores three arms, two of them
   with guards, as five ways through where the graph can have three.
 - **Points for effects, refinement types or contracts.** `needs`, `requires`, `where` and `assert`
   offer a caller no way through that a test could take: they hold or the program stops. They make a
   function easier to trust, and a score that went up with them would punish that.
-- **A limit in `clot`.** The data shows no point to put it at.
+- **A built-in limit,** in `clot` or in the lint rule. The data shows no point to put it at.
 
 ## Speed
 
@@ -270,17 +280,26 @@ does not make it either.
 
 ## The lint rule
 
-[patch/](patch) adds `high_complexity` to `blood lint`. The count is the same file `clot` uses, with
-another namespace line. It costs too little to measure. Four cold lints of `pkg/toml` and
-`compiler/syntax` took 185.1 s of processor time on average without the rule and 184.8 s with it,
-and runs differ by 6 s. Counting the same files takes `clot` 0.06 s, or 0.03% of that.
+[patch/](patch) adds `high_complexity` to `blood lint`. It is off until `blood-lint.json` says
+`{"complexity": 50}`, or another limit. Two things ask for that. The data shows no limit that is
+right for everyone, and Blood's style guide keeps the default rules to "real bugs and obvious waste
+only", which a high score is not. The same guide plans to retire advice as a severity, so the rule
+may need another one then.
 
-The rule reports the same 37 functions there as `clot --max 50`, and changes no other finding. The
-patch adds 22 tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the
-patch, and the same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
+The count is the same file `clot` uses, with another namespace line. It costs too little to measure.
+Four cold lints of `pkg/toml` and `compiler/syntax` took 198.8 s of processor time on average
+without the rule and 197.6 s with it, and runs differ by up to 37 s. Counting the same files takes
+`clot` 0.06 s, or 0.03% of that.
 
-The house style says never to lint a function's length. This rule does not: a thousand lines with
-no choices score 1. It is advice in the style tier, so it never fails a build.
+Like its neighbours the rule leaves tests alone. It reports the same 17 functions there as `clot
+--max 50` does outside tests, each at its name, and changes no other finding. The patch adds 24
+tests. On the machine used, 18 of the 475 tests of `compiler/lint` fail without the patch, and the
+same 18 fail with it. [lint.txt](evidence/lint.txt) has the runs.
+
+The house style says never to lint a function's length. This rule does not: a thousand lines with no
+choices score 1. In practice, though, long functions are the ones it finds. It is advice in the
+style tier, so it never fails a build. It cannot be silenced for one function, which a flat table
+such as `static_reg_name` would want.
 
 ## Do it yourself
 
@@ -296,7 +315,7 @@ python3 evidence/judge.py BLOOD_REPO CLOT                             # the pair
 evidence/bench.sh CLOT BLOOD_REPO                                     # speed
 ```
 
-The studies need `numpy`.
+`study.py`, `judge.py` and `describe.py` need `numpy`.
 
 For the graphs, apply `evidence/cfg-dump.patch` to Blood, build it with `--dev`, run its `lint` over the
 packages you want with the errors going to a file, and give that file to `cfg.py` with `all.json`.

@@ -1,2 +1,3 @@
+1144.blood:3 blood.codec.run_read_work: clot 81, oracle 48 {'Arm': 47, 'Propagate': 27, 'If': 3, 'And': 1, 'Default': 2} {'match': -1, '=>': 15, '?': 27, 'if': 3, 'block': 0, '&&': 1, '??': 2}
 2657.blood:154 vt.bidi_mirror_bracket: clot 45, oracle 29 {'Arm': 44} {'match': -1, '=>': 29}
-4000 files, 3064 refused, 19264 functions in the rest, 1 disagreements
+4000 files, 3064 refused, 19264 functions in the rest, 2 disagreements

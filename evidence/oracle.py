@@ -128,7 +128,7 @@ def free_arms(texts, at, src, arrows, catch):
     # In a `catch`, a struct names one error among several. Every value has an arm without a guard.
     ways = collections.defaultdict(set)
     for v in values([a for alts, _ in arms for a in alts], catch):
-        takers = [i for i, (alts, _) in enumerate(arms) if fits(alts, v)]
+        takers = [i for i, (alts, _) in enumerate(arms) if fits(alts, v, catch)]
         sure = next((n for n, i in enumerate(takers) if not arms[i][1]), None)
         if sure is not None:
             for before, i in zip([None, *takers], takers[: sure + 1]):
@@ -136,7 +136,7 @@ def free_arms(texts, at, src, arrows, catch):
     return len(arms) - 1 - sum(len(w) - 1 for w in ways.values())
 
 
-SOLE = "the only field"  # of `.Some(x)`, however another pattern spells it
+SOLE = "the only field"  # of a variant that one pattern gives a position in and another a name
 
 
 def pattern(t, i):
@@ -165,8 +165,6 @@ def pattern(t, i):
                     fields[n], i = pattern(t, i)
                     n += 1
             i += 1
-            if close == b")" and len(fields) == 1 and head and t[i - 2] != b"..":
-                fields = {SOLE: fields[0]}
             if head == b"" and len(fields) == 1 and t[i - 2] != b",":
                 alts += fields[0]  # `(A | B)` is no tuple
             else:
@@ -185,7 +183,7 @@ def is_struct(alt):
     """Whether every value has the shape of `alt`: a tuple, or `Name { .. }` that is no variant by its spelling."""
     head, fields = alt
     owner = head.rpartition(b".")[0].rpartition(b".")[2]
-    return head == b"" or bool(fields) and not {0, SOLE} & fields.keys() and (b"." not in head or owner[:1].islower())
+    return head == b"" or bool(fields) and 0 not in fields and (b"." not in head or owner[:1].islower())
 
 
 def one_name(x, y):
@@ -197,23 +195,30 @@ def values(alts, others=False):
     """A value for every way to match or fail each part of `alts`; `None` is one that fits no shape among them."""
     shapes = []
     for alt in alts:
-        if alt != ("any",):
+        if alt != ("any",) and (others or not is_total(alt)):
             like = next((s for s in shapes if one_name(s[0][0], alt[0])), None)
             shapes.remove(like) if like else None
             shapes.append([*(like or []), alt])
     out = [None] if others or not any(is_struct(alt) for s in shapes for alt in s) else []
     for shape in shapes:
         keys = sorted({k for _, fields in shape for k in fields}, key=str)
-        if SOLE in keys:
+        if len({type(k) for k in keys}) == 2:
             keys = [SOLE]
-        parts = [values([a for _, fields in shape for f, inner in fields.items() if SOLE in (k, f) or f == k for a in inner]) for k in keys]
+        parts = [values([a for _, fields in shape for f, inner in fields.items() if k in (SOLE, f) for a in inner]) for k in keys]
         out += [(shape[0][0], dict(zip(keys, chosen))) for chosen in itertools.product(*parts)]
     return out
 
 
-def fits(alts, value):
+def is_total(alt):
+    """Whether `alt` matches every value: `_`, or the one shape there is with nothing asked of its parts."""
+    return alt == ("any",) or is_struct(alt) and all(any(map(is_total, inner)) for inner in alt[1].values())
+
+
+def fits(alts, value, others=False):
     return any(
         alt == ("any",)
+        or not others
+        and is_total(alt)
         or value is not None
         and one_name(alt[0], value[0])
         and all(fits(inner, value[1][SOLE if SOLE in value[1] else k]) for k, inner in alt[1].items())

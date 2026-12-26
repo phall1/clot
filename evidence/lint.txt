@@ -1,15 +1,18 @@
 Cold `lint --db FRESH pkg/toml compiler/syntax`, four runs in turn, on 32 cores shared with other work (so
 read the processor time, not the wall time). `base` is Blood at the pin and `hc`
-has patch/high-complexity.patch; both were built with `blood build --release blood.drive.main`.
+has patch/high-complexity.patch and `{"complexity": 50}` in blood-lint.json; both were built with `blood build --release blood.drive.main`.
 
-base 20.56s wall 175.61 user 6.95 sys
-hc 39.18s wall 180.01 user 6.34 sys
-base 35.07s wall 179.42 user 6.03 sys
-hc 29.74s wall 178.44 user 6.09 sys
-base 24.27s wall 177.54 user 6.28 sys
-hc 26.15s wall 178.05 user 6.22 sys
-base 26.63s wall 181.95 user 6.52 sys
-hc 20.46s wall 177.37 user 6.72 sys
+base 24.77s wall 203.32 user 7.84 sys
+hc 35.32s wall 207.38 user 7.58 sys
+base 31.47s wall 192.91 user 6.70 sys
+hc 47.03s wall 199.15 user 6.56 sys
+base 47.95s wall 192.71 user 6.13 sys
+hc 26.56s wall 185.32 user 6.43 sys
+base 21.84s wall 179.51 user 6.09 sys
+hc 17.66s wall 171.19 user 6.78 sys
+
+With the rule on at 50 it reports 17 functions, the same with the same scores as `clot --json --max 50` on the same
+files once tests are left out, and the other findings are equal.
 
 The same count on the same files, by clot alone:
 
@@ -18,7 +21,7 @@ The same count on the same files, by clot alone:
 `blood test compiler/lint`; the same 18 tests fail in both:
 
 base listed=0 picked=475 executed=475 passed=457 failed=18 skipped=0 refused=0
-hc listed=0 picked=497 executed=496 passed=479 failed=18 skipped=0 refused=0 cached=1
+hc listed=0 picked=499 executed=463 passed=481 failed=18 skipped=0 refused=0 cached=36
 
   fail cases=1: blood failure: assert failed in blood:blood.lint.lint EagerFrontCompact: tracks closure arg writes, muta
   fail cases=1: blood failure: assert failed in blood:blood.lint.lint quote_lower synthetic copies: skipped on splice an

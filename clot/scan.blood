@@ -19,7 +19,7 @@ priv fn scan_file(path: str, mut scratch: blood.ParseScratch) -> File needs { st
         File { path: path.clone(), source, functions }
     } catch {
         blood.Rejected { diags } => File { path: path.clone(), problem: .Some(refusal(diags)) }
-        std.sys.IoError { kind, .. } => File { path: path.clone(), problem: .Some("$kind") }
+        std.sys.IoError { kind, .. } => File { path: path.clone(), problem: .Some(if path.contains("\u{FFFD}") { "its name is not UTF-8" } else { "$kind" }) }
         std.Malformed { .. } => File { path: path.clone(), problem: .Some("not UTF-8") }
     }
 }
@@ -39,8 +39,12 @@ priv fn blood_files(root: str) -> Vec<str> needs { std.sys.Fs } {
     let dirs: Vec<str> = [root.clone()]
     while dirs.len() > 0 {
         let dir = dirs.pop() ?? break
-        let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
-        for entry in entries {
+        let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
+        for name in listing.invalid {
+            let shown = std.text.from_utf8_lossy(name)
+            if is_module(shown) { files.push(std.path.join(dir, shown)) }
+        }
+        for entry in listing.entries {
             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
             match entry.kind {
                 .Dir if !entry.name.starts_with(".") => dirs.push(path)

@@ -11,7 +11,7 @@ import collections, itertools, json, os, random, re, subprocess, sys, tempfile
 import oracle
 
 HEAD = """namespace g
-enum E { A, B, C(u64), D { a: u64, b: bool } }
+enum E { A, B, C(u64), D { a: u64, b: bool }, P(u64, u64) }
 struct R { a: u64, b: bool }
 struct Io { code: u64 }
 enum Net { Down, Slow { ms: u64 } }
@@ -22,7 +22,7 @@ fn f(x: u64) -> u64 fails { Io, Net } { if x == 1 { fail Io { code: x } }; if x 
 NUMBERS = ("0", "1", "2", "10", "99")
 TYPES = {
     "bool": [(("true",), []), (("false",), [])],
-    "E": [((".A", "E.A"), []), ((".B", "g.E.B"), []), ((".C", "E.C"), [(None, "u64")]), ((".D", "E.D"), [("a", "u64"), ("b", "bool")])],
+    "E": [((".A", "E.A"), []), ((".B", "g.E.B"), []), ((".C", "E.C"), [(None, "u64")]), ((".D", "E.D"), [("a", "u64"), ("b", "bool")]), ((".P", "E.P"), [(None, "u64"), (None, "u64")])],
     "R": [(("R", "g.R"), [("a", "u64"), ("b", "bool")])],
     "Option<u64>": [((".None", "Option.None"), []), ((".Some", "Option.Some"), [(None, "u64")])],
     "Option<E>": [((".None", "Option.None"), []), ((".Some", "Option.Some"), [(None, "E")])],
@@ -59,6 +59,8 @@ def pattern(r, kind, depth=2, top=True):
         text = f"{r.choice(names)} {{ value: {parts[0][1]} }}"
     elif fields[0][0]:
         text = f"{r.choice(names)} {{ {', '.join(f'{name}: {t}' for name, t, _ in parts)} }}"
+    elif names[0] == ".P" and parts[1][1] == "_":
+        text = f"{r.choice(names)}({parts[0][1]})"
     else:
         text = f"{r.choice(names)}({', '.join(t for _, t, _ in parts)})"
     return text, lambda v: v[0] == i and all(m(x) for (_, _, m), x in zip(parts, v[1]))

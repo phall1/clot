@@ -1,31 +1,37 @@
 # clot
 
-How many ways are there through a Blood function? `clot` counts them, and shows you each one.
+How many choices does a Blood function make? `clot` counts them, and shows you each one.
 
 ```console
 $ clot blood_files
-clot.blood_files scores 10: 1, plus 2 match arms, 2 guards, 1 `if`, 1 `for`, 1 `while`, 1 `??`, 1 caught call
+clot.blood_files scores 12: 1, plus 2 match arms, 2 `if`, 2 `for`, 2 guards, 1 `while`, 1 `??`, 1 caught call
  --> clot/scan.blood:37:9
       |
    40 |     while dirs.len() > 0 {
       |     ^~~~~ +1
    41 |         let dir = dirs.pop() ?? break
       |                              ^~ +1
-   42 |         let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
-      |                       ^~~~~~~~~~~~~~~~~~~~ +1
-   43 |         for entry in entries {
+   42 |         let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
+      |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~ +1
+   43 |         for name in listing.invalid {
       |         ^~~ +1
-   44 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
+   45 |             if is_module(shown) { files.push(std.path.join(dir, shown)) }
+      |             ^~ +1
+   47 |         for entry in listing.entries {
+      |         ^~~ +1
+   48 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
       |                        ^~ +1
-   46 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
+   50 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
       |                 ^~~~ ^~ +2
-   47 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
+   51 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
       |                 ^~~~~~~~~~~~~~~~ ^~ +2
 ```
 
-The number is McCabe's cyclomatic complexity, counted for the language Blood is: `?`, `??`,
-`let else`, guards and `catch` choose where control goes, so they count. It equals what you get from
-the control-flow graphs Blood's own checker builds. It is an unofficial tool, not part of Blood.
+The number is McCabe's cyclomatic complexity, counted for the language Blood is: `?`, `??`, `let
+else`, guards and `catch` choose where control goes, so they count. One plus the choices is also the
+number of independent paths through the function's control-flow graph. `clot` was compared with the
+graphs Blood's own checker builds for 152,418 definitions, and [4
+differ](FINDINGS.md#how-the-count-was-checked). It is an unofficial tool, not part of Blood.
 
 ## Use
 
@@ -57,7 +63,7 @@ rest of the compiler.
 - [SPEC.md](SPEC.md): the exact definition.
 - [FINDINGS.md](FINDINGS.md): what it says about Blood's own code, whether the number is any use, and
   how it was checked.
-- [patch/](patch): the same count as a `blood lint` rule.
+- [patch/](patch): the same count as a `blood lint` rule, off until a repository sets a limit.
 - [ISSUE.md](ISSUE.md): the short pitch.
 
 `clot/complexity.blood` is the whole analysis: it takes a parsed file and gives back the functions and

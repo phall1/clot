@@ -27,6 +27,9 @@ Three things are not ways out:
 "The first" is the way that is left when every other has been turned down: the last arm, the code
 after an `if`, the value of a call that worked.
 
+Everything written in the body counts, even where control never gets: after a `return` or an `assert
+false`, or under `if false`.
+
 | Source | Adds | Token | Name in JSON |
 |---|---|---|---|
 | `if`, and each `else if` | 1 | `if` | `Choice.If` |
@@ -106,8 +109,9 @@ before the last. With a guard, find out what a place can lead to by running valu
 **The values.** Take one value for every combination of patterns in the `match` that some value
 could match at once, and one that matches none of them. `A | B` stands for two patterns, at any
 depth: `.Some(A | B)` is `.Some(A)` and `.Some(B)`. Combinations of three are enough, because what
-matters is the arm control comes from, the arm it goes to and one without a guard. That keeps this
-fast.
+matters is the arm control comes from, the arm it goes to and one without a guard. If writing out
+the `|`s of one arm gives more than 1,024 patterns, which Blood's checker refuses, count the arms of
+that `match` as if none had a guard.
 
 **Running one.** Start at the top and go through the arms in order. The first arm that matches the
 value is one that this place can lead to. If the arm has a guard, go on from below it, which is a
@@ -117,28 +121,31 @@ no such value.
 
 **What matches.** Patterns are compared as they are written, with no knowledge of types:
 
-- `_` matches everything. So does a plain name: one with no dot, and no capital first letter.
+- `_` and `()` match everything. So does a plain name: one with no dot, and no capital first letter.
 - A tuple matches when each of its items does. If one pattern in a place is a tuple, every value there is.
-- A variant or struct matches a value of the same name when each field written does. A field written
-  by its position is not the same as one written by its name. Two names are the same when they are
+- A variant or struct matches a value of the same name when each field written does. Where one
+  pattern gives the field by position and another by name, as in `.Some(x)` and `.Some { value: x
+  }`, the variant has just one field and they mean the same. Two names are the same when they are
   equal or one ends with the other at a dot, so `None`, `.None` and `Option.None` are the same, but
   `E.Io` and `F.Io` are not.
-- A struct written `Name { .. }` whose fields all match everything matches everything itself. `Name`
-  is a struct and not a variant if it has no dot, or if the word before the last dot does not start
-  with a capital, as in `os.Errno { code }`. The arms of a `catch` are the exception: there, a
-  struct is one error among several.
+- A tuple, or a struct with braces, whose parts all match everything matches everything itself,
+  whatever the struct is called. A name that starts with a dot is always a variant. Any other name
+  with braces is a struct if it has no other dot, or if the word before the last dot does not start
+  with a capital, as in `os.Errno { code }`. The exception is a struct at the top of a `catch` arm:
+  there it is one error among several.
 - A literal matches a value of the same spelling.
 - `A | B` matches when either does.
 
 **What this misses.** The score is that of the graph that can be drawn from the text. Someone who knows the
 types can sometimes draw a smaller one, or in rare cases a larger one:
 
-- A last `_` can match nothing, as in `.Some(x) if x > 3 => 2, .None => 1, _ => 0`, where only a
-  `.Some` gets that far. It is still taken to match something from the top. The checker's own graph
-  has that edge too. Without guards, Blood refuses an arm that nothing can reach.
-- One value can be spelled two ways, such as `10` and `0xA`, a constant and its value, or a field by
-  position and by name.
-- A struct's name can look like a variant's, such as `S.Routes { .. }`.
+- The arms above can have named every variant, so that `_` or `.Some(_)` matches less than it seems
+  to. In `.Some(x) if x > 3 => 2, .None => 1, _ => 0` only a `.Some` gets to the `_`, and only past
+  the guard, but there is still taken to be a way there from the top. The checker's own graph has
+  that edge too. Without guards, Blood refuses an arm that nothing can reach.
+- One value can be spelled two ways, such as `10` and `0xA`, or a constant and its value.
+- One name can stand for two types, such as `Io` and `h.Io`, and a struct can look like something else:
+  `S.Routes { .. }` like a variant, or `Late`, written without braces, like a constant.
 
 [FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often each happens.
 
@@ -199,13 +206,14 @@ count bytes. `complexity` is always `decisions.length + 1`.
 
 Functions come in path order, then source order, and decisions by `lo`. Two decisions can start at
 one place: an arm can add more than 1, and one race arm can start with a choice of its own. A file
-or directory that cannot be read, or a file that cannot be parsed, is in `problems`, and the exit
-code is 2. With `--max N`, only functions above `N` are printed, and the exit code is 1 if there is
-one.
+or directory that cannot be read, a file that cannot be parsed, a file whose name is not UTF-8, and
+a name or path that was asked for and not found are in `problems`, and the exit code is 2. With
+`--max N`, only functions above `N` are printed, and the exit code is 1 if there is one.
 
 ## Thresholds
 
-`clot` has no built-in limit. The `blood lint` rule reports above **50**. In Blood v0.0.22 that is 1
-in 73 functions, and those functions took 1 in 10 of the small fixes that followed. No score marks
-the point where code turns bad: the share of functions that get fixed climbs steadily all the way up.
+There is no built-in limit, in `clot` or in the `blood lint` rule: a repository that wants one picks
+it. **50** is a reasonable first pick. In Blood v0.0.22, 1 in 73 functions outside tests is above
+it, and those took 1 in 10 of the small fixes that followed. No score marks the point where code
+turns bad: the share of functions that get fixed climbs steadily all the way up.
 [FINDINGS.md](FINDINGS.md) has the data.

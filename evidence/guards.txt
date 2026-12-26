@@ -1,9 +1,11 @@
-50253 of 60000 accepted by blood, 0 disagreements with the oracle
--1 from the truth: 25
-+0 from the truth: 40305
-+1 from the truth: 8271
-+2 from the truth: 1381
-+3 from the truth: 219
+50314 of 60000 accepted by blood, 0 disagreements with the oracle
+-2 from the truth: 1
+-1 from the truth: 46
++0 from the truth: 40968
++1 from the truth: 7679
++2 from the truth: 1365
++3 from the truth: 197
 +4 from the truth: 44
-+5 from the truth: 4
-+6 from the truth: 4
++5 from the truth: 10
++6 from the truth: 3
++8 from the truth: 1

@@ -148,7 +148,7 @@ priv fn push_failures(mut out: Vec<Decision>, tree: blood.Surface, e: blood.Surf
 /// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
 priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
     let guarded = for arm in arms { if arm.guard is .Some(_) { break true } } else { false }
-    let choices = if guarded { choices_of_arms(tree, choice, arms, passes_on) } else { [if passes_on || i + 1 < arms.len() { 1 } else { 0 } for i in 0..arms.len()] }
+    let choices = if guarded { choices_of_arms(tree, choice, arms, passes_on) } else { each_but_last(arms, passes_on) }
     for i in 0..arms.len() {
         let span = tree.pats[arms[i].pat.index()].span
         for _ in 0..choices[i] { out.push(Decision { choice, within: span }) }
@@ -156,23 +156,21 @@ priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, a
     }
 }
 
+/// How many choices each arm makes when none has a guard.
+priv fn each_but_last(arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
+    [if passes_on || i + 1 < arms.len() { 1 } else { 0 } for i in 0..arms.len()]
+}
+
 /// How many choices each arm makes. Control looks for an arm at the top, and again below each guard that
 /// fails; from each of those places it can go to some of the arms, and each but the last is a choice.
-/// Without guards that is every arm but the last.
+/// A pattern of more shapes than the checker takes is not worth the time.
 priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
-    let shapes = [Shape.each_of(tree, arm.pat) for arm in arms]
+    let shapes = shapes_of(tree, choice, arms)
+    if for s in shapes { if s.len() > MOST_SHAPES { break true } } else { false } { return each_but_last(arms, passes_on) }
+    // Which arms each place leads to. Place 0 is the top, and `i + 1` is below the guard of arm `i`.
     let leads: Vec<Vec<bool>> = [Vec.filled(arms.len() + 1, false) for _ in 0..=arms.len()]
-    for value in values_of(choice, shapes) {
-        let steps: Vec<(u64, u64)> = []
-        let place: u64 = 0
-        let ends = for i in 0..arms.len() {
-            if !takes(choice, shapes[i], value) { continue }
-            steps.push((place, i))
-            if arms[i].guard is .None { break true }
-            place = i + 1
-        } else { steps.push((place, arms.len())); passes_on }
-        // A `match` leaves nothing out, so a value that gets past every arm does not exist.
-        if ends { for (from, to) in steps { leads[from][to] = true } }
+    for value in values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 }) {
+        for (place, arm) in steps(arms, shapes, value, passes_on) { leads[place][arm] = true }
     }
     let out: Vec<u64> = Vec.filled(arms.len(), 0)
     for row in leads {
@@ -182,16 +180,45 @@ priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.Surfac
     out
 }
 
+/// Each arm's pattern. In a `catch`, a struct names one error among several.
+priv fn shapes_of(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm]) -> Vec<Vec<Shape>> {
+    let out = [Shape.each_of(tree, arm.pat) for arm in arms]
+    if choice is .Catch { for arm in mut out { for shape in mut arm { shape.only = false } } }
+    out
+}
+
+/// Whether an arm without a guard takes anything, so that no value gets past it.
+priv fn ends_in_any(arms: [blood.SurfaceArm], shapes: [Vec<Shape>]) -> bool {
+    for i in 0..arms.len() { if arms[i].guard is .None && shapes[i][0].is_any() { break true } } else { false }
+}
+
+/// The arms `value` goes to when every guard fails, each with the place it came from. A `match` leaves
+/// nothing out, so a value that gets past every arm does not exist, and takes no steps.
+priv fn steps(arms: [blood.SurfaceArm], shapes: [Vec<Shape>], value: [Shape], passes_on: bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let place: u64 = 0
+    for i in 0..arms.len() {
+        if !takes(shapes[i], value) { continue }
+        out.push((place, i))
+        if arms[i].guard is .None { return out }
+        place = i + 1
+    }
+    if !passes_on { return [] }
+    out.push((place, arms.len()))
+    out
+}
+
 /// The values the arms can tell apart, each as the patterns that match it: one for every way the
-/// patterns overlap, and an empty one for a value no arm names. Three patterns are enough: more only
-/// make more arms match, and what matters is the arm control comes from, the arm it goes to and one
-/// without a guard.
-priv fn values_of(choice: Choice, arms: [Vec<Shape>]) -> Vec<Vec<Shape>> {
+/// patterns overlap, and an empty one for a value no arm names. Patterns of `most` arms are enough: more
+/// only make more arms match, and what matters is the arm control comes from, the arm it goes to and
+/// one without a guard.
+priv fn values_of(arms: [Vec<Shape>], most: u64) -> Vec<Vec<Shape>> {
     let out: Vec<Vec<Shape>> = [[]]
     for arm in arms {
+        let above = out.len()
         for shape in arm {
-            for i in 0..out.len() {
-                if out[i].len() == 3 || takes(choice, [shape.clone()], out[i]) || !shape.overlaps(out[i]) { continue }
+            for i in 0..above {
+                if out[i].len() == most || !shape.overlaps_all(out[i]) || takes([shape.clone()], out[i]) { continue }
                 let both = out[i].clone()
                 both.push(shape.clone())
                 out.push(both)
@@ -201,9 +228,8 @@ priv fn values_of(choice: Choice, arms: [Vec<Shape>]) -> Vec<Vec<Shape>> {
     out
 }
 
-/// Whether an arm matches `value`. In a `catch`, a struct names one error among several.
-priv fn takes(choice: Choice, arm: [Shape], value: [Shape]) -> bool {
-    for shape in arm { if shape.is_any() || shape.covers(value) && !(choice is .Catch && value.is_empty()) { break true } } else { false }
+priv fn takes(arm: [Shape], value: [Shape]) -> bool {
+    for shape in arm { if shape.overlaps_all(value) && shape.covers(value) { break true } } else { false }
 }
 
 /// A pattern with no `|` in it, as a name and named parts. `only` says that every value there is has
@@ -221,15 +247,17 @@ priv fn Shape.each_of(tree: blood.Surface, pat: blood.SurfacePatId) -> Vec<Shape
             out
         }
         .Tuple { items } => Shape { name: "()", only: true }.with_parts(tree, [blood.SurfacePatField { name: "$i", pat: items[i] } for i in 0..items.len()])
-        .Variant { path, fields, braced: false, rest: false } if fields.len() == 1 =>
-            Shape { name: path.clone() }.with_parts(tree, [blood.SurfacePatField { name: ONLY_FIELD, pat: fields[0].pat }])
         .Variant { path, fields, braced, .. } => Shape { name: path.clone(), only: braced && names_struct(path) }.with_parts(tree, fields)
+        // A capital or a dot makes it the name of a constant or a variant, and not a new one.
         .Name { path } if path.contains(".") || is_capital(path.byte(0)) => [Shape { name: path.clone() }]
-        .Name { .. } | .Wildcard => [Shape { name: "_" }]
+        .Name { .. } | .Wildcard | .Lit { spelling: "()" } => [Shape { name: "_" }]
         .Lit { spelling } => [Shape { name: "=$spelling" }]
         _ => [Shape { name: "=${pat.index()}" }]
     }
 }
+
+/// The checker refuses a pattern that `|` makes into more shapes than this.
+priv const MOST_SHAPES: u64 = 1024
 
 /// Parts that take anything are left out.
 priv fn Shape.with_parts(shape: Shape, tree: blood.Surface, fields: [blood.SurfacePatField]) -> Vec<Shape> {
@@ -241,6 +269,7 @@ priv fn Shape.with_parts(shape: Shape, tree: blood.Surface, fields: [blood.Surfa
                 let more = whole.clone()
                 if !part.is_any() { more.parts.push(Part { name: f.name.clone(), shape: part.clone() }) }
                 next.push(more)
+                if next.len() > MOST_SHAPES { return next }
             }
         }
         out = next
@@ -248,8 +277,8 @@ priv fn Shape.with_parts(shape: Shape, tree: blood.Surface, fields: [blood.Surfa
     out
 }
 
-/// `_`, or a new name: a capital or a dot makes it the name of a constant or a variant.
-priv fn Shape.is_any(shape: Shape) -> bool { shape.name == "_" }
+/// `_`, a new name, or a tuple or struct whose parts take anything.
+priv fn Shape.is_any(shape: Shape) -> bool { shape.name == "_" || shape.only && shape.parts.is_empty() }
 
 /// Whether `shape` matches every value that all of `others` match, as far as they are written.
 priv fn Shape.covers(shape: Shape, others: [Shape]) -> bool {
@@ -258,22 +287,27 @@ priv fn Shape.covers(shape: Shape, others: [Shape]) -> bool {
     alike && for part in shape.parts { if !part.shape.covers(asked(others, part.name)) { break false } } else { true }
 }
 
-/// Whether some value matches `shape` and all of `others`.
-priv fn Shape.overlaps(shape: Shape, others: [Shape]) -> bool {
-    for o in others {
-        if shape.is_any() || o.is_any() { continue }
-        if !same_name(shape.name, o.name) { break false }
-        if for part in shape.parts { if !part.shape.overlaps(asked([o.clone()], part.name)) { break true } } else { false } { break false }
-    } else { true }
+priv fn Shape.overlaps_all(shape: Shape, others: [Shape]) -> bool {
+    for o in others { if !shape.overlaps(o) { break false } } else { true }
 }
 
-/// The one field of `.Some(x)`, whatever it is called: `.Some { value: x }` is the same.
-priv const ONLY_FIELD: str = "_"
+/// Whether some value matches both.
+priv fn Shape.overlaps(a: Shape, b: Shape) -> bool {
+    if a.is_any() || b.is_any() { return true }
+    if !same_name(a.name, b.name) { return false }
+    for p in a.parts { if for q in b.parts { if same_field(p.name, q.name) { break !p.shape.overlaps(q.shape) } } else { false } { break false } } else { true }
+}
+
+/// A field is written by position or by name. Where both ways meet, as in `.Some(x)` and
+/// `.Some { value: x }`, there is only one field.
+priv fn same_field(a: str, b: str) -> bool { a == b || is_position(a) != is_position(b) }
+
+priv fn is_position(field: str) -> bool { field.byte(0) >= '0' && field.byte(0) <= '9' }
 
 /// What `shapes` ask of the part `name`.
 priv fn asked(shapes: [Shape], name: str) -> Vec<Shape> {
     let out: Vec<Shape> = []
-    for shape in shapes { for part in shape.parts { if part.name == name || part.name == ONLY_FIELD || name == ONLY_FIELD { out.push(part.shape.clone()) } } }
+    for shape in shapes { for part in shape.parts { if same_field(part.name, name) { out.push(part.shape.clone()) } } }
     out
 }
 

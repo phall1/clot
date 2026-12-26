@@ -111,3 +111,9 @@ pub fn catch_guard(n: u64) -> u64 { two(n) catch { E1.Bad if n > 2 => 1, Late {}
 pub fn guard_columns(a: bool, b: bool, c: bool, n: u64) -> u64 { match (a, b, c) { (true, _, _) if n > 1 => 1, (_, true, _) if n > 2 => 2, (_, _, true) if n > 3 => 3, _ => 4 } }
 pub fn guard_bare(v: Option<u64>, c: bool) -> u64 { match v { None if c => 1, .None => 2, _ => 3 } }
 pub fn guard_either(n: u64, c: bool) -> u64 { match n { _ if c => 1, 1 | _ => 2 } }
+pub enum Pair { None, Two(u64, u64) }
+pub fn guard_first(p: Pair, c: bool) -> u64 { match p { .Two(1) if c => 1, .Two(_, 2) => 2, _ => 3 } }
+pub fn guard_field(v: Option<u64>, c: bool) -> u64 { match v { .Some(1) if c => 1, .Some { value: 1 } => 2, .Some(_) => 3, .None => 4 } }
+pub fn guard_sides(v: Option<Option<bool>>, c: bool) -> u64 { match v { .Some(.None | .Some(true)) if c => 1, .Some(.None) => 2, .Some(.Some(_)) => 3, _ => 4 } }
+pub fn guard_unit(v: Result<(), u64>, c: bool) -> u64 { match v { .Ok(()) if c => 1, .Ok(_) => 2, .Err(_) => 3 } }
+pub fn guard_past(v: Option<bool>, c: bool) -> u64 { match v { .Some(true) => 1, _ if c => 2, .Some(false) => 3, .None => 4 } }

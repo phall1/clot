@@ -93,12 +93,15 @@ test "an arm adds nothing when guards above it leave no choice" {
         ("match a { 1 | 2 if x => b, 2 | 3 if y => c, 1 => d, _ => e }", 6),
         ("match a { None if x => b, .None => c, _ => d }", 3),
         ("match a { _ if x => b, 1 | _ => c }", 2),
+        ("match a { .P(1) if x => b, .P(_, 2) => c, _ => d }", 5),
+        ("match a { (S { .. }, true) if x => b, (T { a: 1, .. }, _) => c, _ => d }", 5),
+        ("match a { .Ok(()) if x => b, .Ok(_) => c, .Err(_) => d }", 3),
         ("a() catch { E { x } if x => b, F { x } => c, E { .. } => d }", 4),
         ("match a { (x, y) if x => b, (p, q, 3) => c, _ => d }", 3),
         ("match a { .B | .C if x => b, y if z => c, .B => d, _ => e }", 5),
         ("match a { .Ok(x) => b, .Err(x) if x => c, .Err(x) => d }", 3),
         ("match a { .B if x => b, .B => c, .C if y => d, .C => e }", 4),
-        ("try { a()? } catch { e if d => b, A => c, _ => ? }", 4),
+        ("try { a()? } catch { A if d => b, A => c, _ => ? }", 4),
         ("match a { x if x > 1 => b, .C => c, .D => d, _ => e }", 4),
         ("match a { .B if x => b, .B | .C => c, _ => d }", 4),
         ("match a { X.B if x => b, Option.B => c, _ => d }", 4),
@@ -114,10 +117,15 @@ test "an arm adds nothing when guards above it leave no choice" {
     ])?
 }
 
-test "a match with many guards takes no longer than its arms are long" {
+/// A pattern that `|` makes into 2 shapes for each of `n` fields.
+priv fn sides(n: u64) -> str { "S { ${std.text.join(["f$i: .A | .B" for i in 0..n], ", ")} }" }
+
+test "a match with many guards or many sides of `|` is counted in no time" {
     let arms = std.text.join([".A$i if x => b" for i in 0..60], "\n")
     expect([
         ("match a { $arms\n _ => c }", 121),
+        ("match a { ${sides(10)} if x => b, ${sides(10)} => c, _ => d }", 3),
+        ("match a { ${sides(40)} if x => b, ${sides(40)} => c, _ => d }", 4),
     ])?
 }
 

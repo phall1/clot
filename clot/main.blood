@@ -29,7 +29,8 @@ priv const BATCH: u64 = 16
 
 priv fn scan(paths: [str]) -> Vec<File> needs { std.sys.Fs, std.tasks.Tasks } {
     let found: Vec<str> = []
-    for p in paths { found.append_move(blood_files(p)) }
+    // Where a path goes up, what a link leads to decides where it ends.
+    for p in paths { found.append_move(blood_files(if p.contains("..") { p.clone() } else { std.path.normalize(p) })) }
     found.sort()
     found.dedup()
     let starts = [i * BATCH for i in 0..(found.len() + BATCH - 1) / BATCH]
