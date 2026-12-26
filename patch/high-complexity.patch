@@ -1,5 +1,5 @@
 diff --git a/compiler/drive/cli_parse.blood b/compiler/drive/cli_parse.blood
-index 1d5ea36c..899d658f 100644
+index 1d5ea36c2..899d658f1 100644
 --- a/compiler/drive/cli_parse.blood
 +++ b/compiler/drive/cli_parse.blood
 @@ -1385,7 +1385,7 @@ priv fn verb_help_notes(word: str) -> Vec<str> {
@@ -12,7 +12,7 @@ index 1d5ea36c..899d658f 100644
          ]
          _ => []
 diff --git a/compiler/drive/cli_parse_tests.blood b/compiler/drive/cli_parse_tests.blood
-index e5f9c036..4edfc327 100644
+index e5f9c036a..4edfc3278 100644
 --- a/compiler/drive/cli_parse_tests.blood
 +++ b/compiler/drive/cli_parse_tests.blood
 @@ -1496,7 +1496,7 @@ test "cli_parse: removed placeholder flags are absent from help and fail with Un
@@ -25,7 +25,7 @@ index e5f9c036..4edfc327 100644
      assert has_flag_token(verb_help("build"), "--emit") && !has_flag_token(verb_help("build"), "--cdylib")
      assert !has_flag_token(verb_help("load"), "--check") && has_flag_token(verb_help("load"), "--stage-only")
 diff --git a/compiler/drive/lint/cache.blood b/compiler/drive/lint/cache.blood
-index 8105e475..65ad04cb 100644
+index 8105e4753..65ad04cb7 100644
 --- a/compiler/drive/lint/cache.blood
 +++ b/compiler/drive/lint/cache.blood
 @@ -51,6 +51,7 @@ fn lint_cache_config(cfg: blood.lint.LintConfig, mut out: Vec<u8>) {
@@ -37,7 +37,7 @@ index 8105e475..65ad04cb 100644
  
  /// The output format as key bytes: the same report renders differently in each.
 diff --git a/compiler/drive/lint/config.blood b/compiler/drive/lint/config.blood
-index fd20cd78..9814b91e 100644
+index fd20cd788..9814b91e3 100644
 --- a/compiler/drive/lint/config.blood
 +++ b/compiler/drive/lint/config.blood
 @@ -41,11 +41,13 @@ priv struct LintFileConfig {
@@ -64,14 +64,14 @@ index fd20cd78..9814b91e 100644
      cfg
  }
 diff --git a/compiler/drive/lint/lint_tests.blood b/compiler/drive/lint/lint_tests.blood
-index 8f0e13e0..39e7e152 100644
+index 8f0e13e03..c552444c1 100644
 --- a/compiler/drive/lint/lint_tests.blood
 +++ b/compiler/drive/lint/lint_tests.blood
 @@ -530,6 +530,33 @@ test "blood lint resolves a package name whose directory differs and rejects a m
      }
  }
  
-+test "blood lint reports high_complexity at the function's name, above the limit in blood-lint.json" {
++test "blood lint reports high_complexity at the function, above the limit in blood-lint.json" {
 +    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
 +        let quiet = lc_quiet()
 +        defer { lc_restore(quiet) }
@@ -83,7 +83,7 @@ index 8f0e13e0..39e7e152 100644
 +        b2b_put(root, "std/package.blood", "Package { name: \"std\", trust: .Std }\n")
 +        b2b_put(root, "std/lib.blood", "namespace std;\n")
 +        b2b_put(root, "pkg/long/package.blood", "Package { name: \"long\", src: \".\" }\n")
-+        b2b_put(root, "pkg/long/a.blood", "namespace long;\n\npub fn f(a: bool) -> u64 {\n    if a { 1 } else { 2 }\n}\n\n/// Two choices.\npub fn both(a: bool, b: bool) -> u64 {\n    if a && b { 1 } else { 2 }\n}\n")
++        b2b_put(root, "pkg/long/a.blood", "namespace long;\n/// Longer than everything above it.\npub fn f(a: bool) -> u64 {\n    if a { 1 } else { 2 }\n}\npub struct S {}\npub trait T { fn u(s: Self, a: bool) -> u64; fn t(s: Self, a: bool) -> u64 }\nimpl T for S {\n    fn u(s: S, a: bool) -> u64 { if a { 1 } else { 2 } }\n    /// The last one.\n    fn t(s: S, a: bool) -> u64 { if a { 1 } else { 2 } }\n}\npub fn both(a: bool, b: bool) -> u64 {\n    if a && b { 1 } else { 2 }\n}\n")
 +        let id = blood.emit.BinaryIdentity.from_hash(blood.Hash { a: 7, b: 2, c: 9, d: 67 }, "")?
 +        let chk = b2b_check(root, db, id)
 +        if chk.code != 0u8 { fail blood.drive_core.Corrupt { what: "check failed: ${chk.text}", at: 0 } }
@@ -91,10 +91,10 @@ index 8f0e13e0..39e7e152 100644
 +        assert !b2b_lint(root, inv, id).text.contains("high_complexity")
 +        b2b_put(root, "blood-lint.json", "{\"complexity\": 1}\n")
 +        let low = b2b_lint(root, inv, id).text
-+        assert low.contains("pkg/long/a.blood:3:8") && low.contains("pkg/long/a.blood:8:8")
++        for at in ["3:1", "9:5", "11:5", "13:1"] { assert low.contains("pkg/long/a.blood:$at") }
 +        b2b_put(root, "blood-lint.json", "{\"complexity\": 2}\n")
 +        let high = b2b_lint(root, inv, id).text
-+        assert !high.contains("a.blood:3:") && high.contains("pkg/long/a.blood:8:8")
++        assert !high.contains("a.blood:3:") && high.contains("pkg/long/a.blood:13:1")
 +    }
 +}
 +
@@ -136,7 +136,7 @@ index 8f0e13e0..39e7e152 100644
  
      let finding = blood.lint.LintFinding {
 diff --git a/compiler/drive/lint/run.blood b/compiler/drive/lint/run.blood
-index da4b2a69..6bf7f61d 100644
+index da4b2a69d..6bf7f61dd 100644
 --- a/compiler/drive/lint/run.blood
 +++ b/compiler/drive/lint/run.blood
 @@ -234,7 +234,7 @@ priv fn lint_fix_run_passes(
@@ -148,38 +148,21 @@ index da4b2a69..6bf7f61d 100644
      let _ = relint_cfg.allowed.insert(blood.lint.RuleId.UnwiredExport)
      let _ = relint_cfg.allowed.insert(.CacheKeyDuplicateDomain)
      let empty_wiring = Map.new<blood_core.DefId, blood.lint.Wiring>()
-diff --git a/compiler/drive/lint/select.blood b/compiler/drive/lint/select.blood
-index cc902220..3d8595d9 100644
---- a/compiler/drive/lint/select.blood
-+++ b/compiler/drive/lint/select.blood
-@@ -30,9 +30,10 @@ priv fn lint_subject_spans(
-         && !blood.lint.LintConfig.is_allowed(cfg, .BareInterpAccess)
-         && source.contains("$")
-     let want_sort_waiver = blood.lint.cache_key_needs_spans(cfg, path, source)
--    if !want_interp && !want_sort_waiver { return ([], 0) }
-+    // `high_complexity` reports at the function's name, which sits `prefix_bytes` into `source`.
-+    // The spans themselves are still cloned only when a rule reads them.
-     match ctx {
--        .Some(c) => (c.smap.expr_spans.clone(), c.smap.prefix_bytes)
-+        .Some(c) => if !want_interp && !want_sort_waiver { ([], c.smap.prefix_bytes) } else { (c.smap.expr_spans.clone(), c.smap.prefix_bytes) }
-         .None => ([], 0)
-     }
- }
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
-index 00000000..864d46c9
+index 000000000..8e7004736
 --- /dev/null
 +++ b/compiler/lint/complexity.blood
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,385 @@
 +/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
 +/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
 +/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
 +/// another definition to see: a layer that fails to start, or `g` in `f(g())?`.
-+namespace blood.lint;
++namespace blood.lint
 +
 +/// A construct that chooses where control goes next.
 +@derive(Eq, Copy, Show)
-+pub enum Choice { If, While, For, Filter, Arm, Guard, LetElse, And, Or, Default, Propagate, Try, Timeout, Caught, Catch, Racer }
++pub enum Choice { If, While, For, Filter, Arm, WideArm, Guard, LetElse, And, Or, Default, Propagate, Try, Timeout, Caught, Catch, Racer }
 +
 +/// One way control can go besides the first. The token that adds it is the first [[Choice.word]] in
 +/// `within`; a choice with no word of its own is the whole region.
@@ -198,7 +181,7 @@ index 00000000..864d46c9
 +        .Propagate => .Some("?")
 +        .Try => .Some("try")
 +        .Timeout => .Some("with_timeout")
-+        .Arm | .Caught | .Catch | .Racer => .None
++        .Arm | .WideArm | .Caught | .Catch | .Racer => .None
 +    }
 +}
 +
@@ -321,10 +304,12 @@ index 00000000..864d46c9
 +/// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
 +priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
 +    let guarded = for arm in arms { if arm.guard is .Some(_) { break true } } else { false }
-+    let choices = if guarded { choices_of_arms(tree, choice, arms, passes_on) } else { each_but_last(arms, passes_on) }
++    let counted = if guarded { choices_of_arms(tree, choice, arms, passes_on) } else { Option.Some(each_but_last(arms, passes_on)) }
++    let named = if counted is .None { Choice.WideArm } else { choice }
++    let choices = counted ?? each_but_last(arms, passes_on)
 +    for i in 0..arms.len() {
 +        let span = tree.pats[arms[i].pat.index()].span
-+        for _ in 0..choices[i] { out.push(Decision { choice, within: span }) }
++        for _ in 0..choices[i] { out.push(Decision { choice: named, within: span }) }
 +        if arms[i].guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
 +    }
 +}
@@ -336,14 +321,12 @@ index 00000000..864d46c9
 +
 +/// How many choices each arm makes. Control looks for an arm at the top, and again below each guard that
 +/// fails; from each of those places it can go to some of the arms, and each but the last is a choice.
-+/// A `match` too wide to try every value on is counted as if it had no guards.
-+priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Vec<u64> {
++/// `.None` for a `match` too wide to try every value on.
++priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Option<Vec<u64>> {
 +    let shapes = shapes_of(tree, choice, arms)
-+    if for s in shapes { if s.len() > MOST_SHAPES { break true } } else { false } { return each_but_last(arms, passes_on) }
 +    // Which arms each place leads to. Place 0 is the top, and `i + 1` is below the guard of arm `i`.
 +    let leads: Vec<Vec<bool>> = [Vec.filled(arms.len() + 1, false) for _ in 0..=arms.len()]
-+    let values = values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 })
-+    if values.len() > MOST_VALUES { return each_but_last(arms, passes_on) }
++    let .Some(values) = values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 }) else { return .None }
 +    for value in values {
 +        for (place, arm) in steps(arms, shapes, value, passes_on) { leads[place][arm] = true }
 +    }
@@ -352,7 +335,7 @@ index 00000000..864d46c9
 +        let ways = [i for i in 0..row.len() if row[i]]
 +        for k in 1..ways.len() { out[ways[k - 1]] += 1 }
 +    }
-+    out
++    .Some(out)
 +}
 +
 +/// Each arm's pattern. In a `catch`, a struct names one error among several.
@@ -383,27 +366,33 @@ index 00000000..864d46c9
 +    out
 +}
 +
-+priv const MOST_VALUES: u64 = 50000
++/// Values times patterns to try them on: about a second.
++priv const MOST_TRIES: u64 = 10000000
 +
 +/// The values the arms can tell apart, each as the patterns that match it: one for every way the
 +/// patterns overlap, and an empty one for a value no arm names. Patterns of `most` arms are enough: more
 +/// only make more arms match, and what matters is the arm control comes from, the arm it goes to and
 +/// one without a guard.
-+priv fn values_of(arms: [Vec<Shape>], most: u64) -> Vec<Vec<Shape>> {
++priv fn values_of(arms: [Vec<Shape>], most: u64) -> Option<Vec<Vec<Shape>>> {
++    let patterns: u64 = 0
++    for arm in arms {
++        if arm.len() > MOST_SHAPES { return .None }
++        patterns += arm.len()
++    }
 +    let out: Vec<Vec<Shape>> = [[]]
 +    for arm in arms {
 +        let above = out.len()
 +        for shape in arm {
 +            for i in 0..above {
-+                if out[i].len() == most || shape.is_any() || !shape.overlaps_all(out[i]) { continue }
++                if out[i].len() == most || shape.is_any() || out[i].contains(shape) || !shape.overlaps_all(out[i]) { continue }
 +                let both = out[i].clone()
 +                both.push(shape.clone())
 +                out.push(both)
-+                if out.len() > MOST_VALUES { return out }
++                if out.len() * patterns > MOST_TRIES { return .None }
 +            }
 +        }
 +    }
-+    out
++    .Some(out)
 +}
 +
 +priv fn takes(arm: [Shape], value: [Shape]) -> bool {
@@ -412,8 +401,10 @@ index 00000000..864d46c9
 +
 +/// A pattern with no `|` in it, as a name and named parts. `only` says that every value there is has
 +/// this shape.
++@derive(Eq)
 +priv struct Shape { priv name: str, priv parts: Vec<Part> = [], priv only: bool = false }
 +
++@derive(Eq)
 +priv struct Part { priv name: str, priv shape: Shape }
 +
 +/// One shape for each way to pick a side of every `|` in `pat`.
@@ -521,11 +512,12 @@ index 00000000..864d46c9
 +    gap(tree, choice, tree.exprs[left.index()].span.hi, right)
 +}
 +
-+priv const CHOICES: [Choice; 16] = [.Propagate, .Arm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
++priv const CHOICES: [Choice; 17] = [.Propagate, .Arm, .WideArm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
 +
 +priv fn Choice.count_text(c: Choice, n: u64) -> str {
 +    let noun = match c {
 +        .Arm => "match arm"
++        .WideArm => "arm too wide to count exactly"
 +        .Catch => "catch arm"
 +        .Caught => "caught call"
 +        .Guard => "guard"
@@ -533,7 +525,7 @@ index 00000000..864d46c9
 +        .Racer => "race arm"
 +        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
 +    }
-+    if n == 1 { "1 $noun" } else { "$n ${noun}s" }
++    if n == 1 { "1 $noun" } else if c == .WideArm { "$n arms too wide to count exactly" } else { "$n ${noun}s" }
 +}
 +
 +/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
@@ -549,13 +541,13 @@ index 00000000..864d46c9
 +}
 diff --git a/compiler/lint/complexity_tests.blood b/compiler/lint/complexity_tests.blood
 new file mode 100644
-index 00000000..bc5319f8
+index 000000000..bac81ff60
 --- /dev/null
 +++ b/compiler/lint/complexity_tests.blood
-@@ -0,0 +1,368 @@
+@@ -0,0 +1,374 @@
 +/// The rules one at a time, then all together: programs drawn at random with the control-flow
 +/// graph each one means, whose cyclomatic number the score must equal.
-+namespace blood.lint;
++namespace blood.lint
 +
 +priv fn parsed(source: str) -> Vec<Function> fails { blood.Rejected } { functions(source, blood.parse_scoped(source, "")?) }
 +
@@ -680,10 +672,16 @@ index 00000000..bc5319f8
 +    let arms = std.text.join([".A$i if x => b" for i in 0..60], "\n")
 +    expect([
 +        ("match a { $arms\n _ => c }", 121),
++        ("match a { ${std.text.join([".A if x => b" for _ in 0..100], "\n")}\n .A => c, .B => d }", 102),
 +        ("match a { ${sides(10)} if x => b, ${sides(10)} => c, _ => d }", 3),
 +        ("match a { (${sides(6)}, _, _) if x => b, (_, ${sides(6)}, _) if x => c, (_, _, ${sides(6)}) => d, (_, _, .T) => e }", 6),
 +        ("match a { ${sides(40)} if x => b, ${sides(40)} => c, _ => d }", 4),
 +    ])?
++}
++
++test "a match too wide to count exactly says so" {
++    let source = "fn f() { match a { ${sides(40)} if x => b, ${sides(40)} => c, _ => d } }"
++    assert breakdown(functions(source, blood.parse(source)?)[0].decisions) == "2 arms too wide to count exactly, 1 guard"
 +}
 +
 +test "an assertion adds nothing, and its condition counts as written" {
@@ -922,7 +920,7 @@ index 00000000..bc5319f8
 +    std.test.assert_eq(text, score(text)?, edges.len() + guards + arms.len() + 2 - nodes)
 +}
 diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
-index c8a793d3..16b88b3d 100644
+index c8a793d3b..16b88b3d6 100644
 --- a/compiler/lint/fixable_tests.blood
 +++ b/compiler/lint/fixable_tests.blood
 @@ -88,9 +88,9 @@ test "separates rewrite availability from CLI fix support across every rule" {
@@ -939,12 +937,12 @@ index c8a793d3..16b88b3d 100644
      assert !LintFinding.fixable(gated)
 diff --git a/compiler/lint/high_complexity_tests.blood b/compiler/lint/high_complexity_tests.blood
 new file mode 100644
-index 00000000..cbc0091f
+index 000000000..249d5e2fa
 --- /dev/null
 +++ b/compiler/lint/high_complexity_tests.blood
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
 +/// Tests for `HighComplexity` (`rules/high_complexity.blood`) and the count beneath it.
-+namespace blood.lint;
++namespace blood.lint
 +
 +priv fn complexity_lint(src: str, target: u32) -> LintReport fails { blood.Rejected, blood.Unsupported } {
 +    lint(LintSubject { source: src.clone(), ..snippet_subject_as(src, target, .Sealed)? }, LintConfig { complexity: .Some(50) })
@@ -989,9 +987,10 @@ index 00000000..cbc0091f
 +    assert complexity_lint(src, 0)?.count_rule(.HighComplexity) == 1
 +}
 +
-+test "lint HighComplexity marks the name of the function" {
-+    let rep = complexity_lint("fn f(x: bool) { ${ifs(50)} }", 0)?
-+    assert rep.findings[0].site is blood.Site.Text { lo: 3, hi: 4 }
++test "lint HighComplexity marks the function, or the op by its place" {
++    assert complexity_lint("fn f(x: bool) { ${ifs(50)} }", 0)?.findings[0].site is blood.Site.Decl { part: .Header }
++    let rep = complexity_lint("trait T { fn b(x: bool); fn a(x: bool); }\nstruct S {}\nimpl T for S { fn b(x: bool) { ${ifs(51)} } fn a(x: bool) { () } }", 2)?
++    assert rep.findings[0].site is blood.Site.Decl { part: .Op { index: 1 } }
 +}
 +
 +test "lint HighComplexity is off without a limit, when allowed, and in tests" {
@@ -1002,7 +1001,7 @@ index 00000000..cbc0091f
 +    assert lint(LintSubject { path: "a_tests.blood", ..subject }, LintConfig { complexity: .Some(50) }).count_rule(.HighComplexity) == 0
 +}
 diff --git a/compiler/lint/rules.blood b/compiler/lint/rules.blood
-index d05a0c6f..e4ff2985 100644
+index d05a0c6f2..e4ff29858 100644
 --- a/compiler/lint/rules.blood
 +++ b/compiler/lint/rules.blood
 @@ -281,6 +281,7 @@ priv fn lint_core(
@@ -1015,28 +1014,37 @@ index d05a0c6f..e4ff2985 100644
  
 diff --git a/compiler/lint/rules/high_complexity.blood b/compiler/lint/rules/high_complexity.blood
 new file mode 100644
-index 00000000..5af30ba7
+index 000000000..9fe6e7ae0
 --- /dev/null
 +++ b/compiler/lint/rules/high_complexity.blood
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,25 @@
 +/// `HighComplexity`: a body with more choices in it than the repo allows. Off unless `blood-lint.json` gives
 +/// a limit, since no score marks where code turns bad.
-+namespace blood.lint;
++namespace blood.lint
 +
 +priv fn check_high_complexity(subject: LintSubject, max: u64, mut out: LintReport) {
 +    if subject.def.kind is blood.DefKind.Test || uw_is_test_file(subject.path) { return }
 +    let tree = try { blood.parse(subject.source)? } catch { blood.Rejected { .. } => return }
-+    // `source` has a namespace line put before the item. Names in that prefix are not this item.
-+    let start = subject.source_prefix
 +    for f in functions(subject.source, tree) {
-+        if f.complexity() <= max || f.decisions.is_empty() || f.span.lo < start { continue }
-+        flag_finding(mut out, .HighComplexity, subject.def_name, .Text { lo: f.span.lo - start, hi: f.span.hi - start },
++        if f.complexity() <= max || f.decisions.is_empty() { continue }
++        flag_finding(mut out, .HighComplexity, subject.def_name, .Decl(decl_part(tree, f)),
 +            "`${f.name}` has cyclomatic complexity ${f.complexity()}: 1, plus ${breakdown(f.decisions)}",
 +            "move a step that makes sense alone into its own function; over $max is reported")
 +    }
 +}
++
++/// `f` as its item's header, or as one of the item's ops: by name in a layer or impl, else as written.
++priv fn decl_part(tree: blood.Surface, f: Function) -> blood.DeclSitePart {
++    for item in tree.items {
++        let ops = [tree.members[id.index()].clone() for id in members(item) if !(tree.members[id.index()].kind is .LayerLet | .Cleanup)]
++        let .Some(op) = ops.find(|m| m.name_span.lo == f.span.lo) else { continue }
++        let by_name = item.kind is .Layer | .Impl
++        return .Op { index: ops.count(|m| if by_name { m.name < op.name } else { m.span.lo < op.span.lo }) }
++    }
++    .Header
++}
 diff --git a/compiler/lint/types.blood b/compiler/lint/types.blood
-index 9bd31565..5e3f4173 100644
+index 9bd315657..5e3f4173a 100644
 --- a/compiler/lint/types.blood
 +++ b/compiler/lint/types.blood
 @@ -41,6 +41,7 @@ pub enum RuleId {
@@ -1082,7 +1090,7 @@ index 9bd31565..5e3f4173 100644
  pub fn LintConfig.empty() -> LintConfig { LintConfig {} }
  @inline
 diff --git a/docs/style.md b/docs/style.md
-index 96f13e3b..39d4f1e9 100644
+index 96f13e3b4..39d4f1e93 100644
 --- a/docs/style.md
 +++ b/docs/style.md
 @@ -209,8 +209,8 @@ Keep raw argument bytes for path-taking commands (see [`apps/btoml/main.blood`](

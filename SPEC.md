@@ -36,7 +36,7 @@ false`, or under `if false`.
 | `while` | 1 | `while` | `Choice.While` |
 | `for`, as a statement or in `[x for x in xs]` | 1 | `for` | `Choice.For` |
 | the `if` of a comprehension | 1 | `if` | `Choice.Filter` |
-| `match` | 1 for each arm before the last, or [as guards allow](#arms-behind-a-guard) | the arm's pattern | `Choice.Arm` |
+| `match` | 1 for each arm before the last, or [as guards allow](#arms-behind-a-guard) | the arm's pattern | `Choice.Arm`, or `Choice.WideArm` if the count [is not exact](#arms-behind-a-guard) |
 | a guard, `pattern if condition =>`, in `match` or `catch` | 1 | `if` | `Choice.Guard` |
 | `let pattern = value else { .. }` | 1 | `else` | `Choice.LetElse` |
 | `a && b` | 1 | `&&` | `Choice.And` |
@@ -111,9 +111,10 @@ could match at once, and one that matches none of them. `A | B` stands for two p
 depth: `.Some(A | B)` is `.Some(A)` and `.Some(B)`. Combinations of three are enough, because what
 matters is the arm control comes from, the arm it goes to and one without a guard. If writing out
 the `|`s of one arm gives more than 1,024 patterns, which Blood's checker refuses, count the arms of
-that `match` as if none had a guard. (`clot` also gives up like this on a `match` with more than
-50,000 values to run. That limit is its own and no part of this definition. Nothing in Blood's code
-comes near it.)
+that `match` as if none had a guard. (`clot` also gives up like this when the values to run, times
+the patterns to try them on, pass 10 million. That limit is its own and no part of this definition.
+Nothing in Blood's code comes near it. Either way it says so: those arms are `Choice.WideArm`, "too
+wide to count exactly".)
 
 **Running one.** Start at the top and go through the arms in order. The first arm that matches the
 value is one that this place can lead to. If the arm has a guard, go on from below it, which is a

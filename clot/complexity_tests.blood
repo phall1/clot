@@ -125,10 +125,16 @@ test "a match with many guards or many sides of `|` is counted in no time" {
     let arms = std.text.join([".A$i if x => b" for i in 0..60], "\n")
     expect([
         ("match a { $arms\n _ => c }", 121),
+        ("match a { ${std.text.join([".A if x => b" for _ in 0..100], "\n")}\n .A => c, .B => d }", 102),
         ("match a { ${sides(10)} if x => b, ${sides(10)} => c, _ => d }", 3),
         ("match a { (${sides(6)}, _, _) if x => b, (_, ${sides(6)}, _) if x => c, (_, _, ${sides(6)}) => d, (_, _, .T) => e }", 6),
         ("match a { ${sides(40)} if x => b, ${sides(40)} => c, _ => d }", 4),
     ])?
+}
+
+test "a match too wide to count exactly says so" {
+    let source = "fn f() { match a { ${sides(40)} if x => b, ${sides(40)} => c, _ => d } }"
+    assert breakdown(functions(source, blood.parse(source)?)[0].decisions) == "2 arms too wide to count exactly, 1 guard"
 }
 
 test "an assertion adds nothing, and its condition counts as written" {

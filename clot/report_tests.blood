@@ -23,9 +23,9 @@ test "a mark is the very word that adds one" (seed: u64, mut t: std.Tape) {
 }
 
 test "a rare score says how rare" {
-    let ifs = std.text.join(["if a { b }" for _ in 0..41], "\n")
+    let ifs = std.text.join(["if a { b }" for _ in 0..42], "\n")
     let file = scanned("fn f() { $ifs }")?
-    assert render_explained(file, file.functions[0]).ends_with("= 1 in 50 functions in Blood's own repository scores 42 or more\n")
+    assert render_explained(file, file.functions[0]).ends_with("= 1 in 50 functions in Blood's own repository scores 43 or more\n")
 }
 
 test "the ranking puts the highest score first and keeps source order between equals" {

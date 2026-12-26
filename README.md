@@ -4,26 +4,24 @@ How many choices does a Blood function make? `clot` counts them, and shows you e
 
 ```console
 $ clot blood_files
-clot.blood_files scores 12: 1, plus 2 match arms, 2 `if`, 2 `for`, 2 guards, 1 `while`, 1 `??`, 1 caught call
- --> clot/scan.blood:37:9
+clot.blood_files scores 11: 1, plus 2 match arms, 2 `for`, 2 guards, 1 `if`, 1 `while`, 1 `??`, 1 caught call
+ --> clot/scan.blood:38:9
       |
-   40 |     while dirs.len() > 0 {
+   41 |     while dirs.len() > 0 {
       |     ^~~~~ +1
-   41 |         let dir = dirs.pop() ?? break
+   42 |         let dir = dirs.pop() ?? break
       |                              ^~ +1
-   42 |         let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
+   43 |         let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
       |                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~ +1
-   43 |         for name in listing.invalid {
+   44 |         for name in listing.invalid { unread.push(File { path: std.path.join(dir, std.text.from_utf8_lossy(name)), problem: .Some("its name is not UTF-8") }) }
       |         ^~~ +1
-   45 |             if is_module(shown) { files.push(std.path.join(dir, shown)) }
-      |             ^~ +1
-   47 |         for entry in listing.entries {
+   45 |         for entry in listing.entries {
       |         ^~~ +1
-   48 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
+   46 |             let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
       |                        ^~ +1
-   50 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
+   48 |                 .Dir if !entry.name.starts_with(".") => dirs.push(path)
       |                 ^~~~ ^~ +2
-   51 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
+   49 |                 .File | .Symlink if is_module(entry.name) => files.push(path)
       |                 ^~~~~~~~~~~~~~~~ ^~ +2
 ```
 
