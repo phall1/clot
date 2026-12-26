@@ -1,5 +1,0 @@
-Package {
-    name: "zoo"
-    src: "."
-    caps: [.Scheduler, .Clock]
-}

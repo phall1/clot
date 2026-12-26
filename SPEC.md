@@ -1,8 +1,7 @@
 # Complexity of a Blood function
 
 This document defines the number `clot` prints, precisely enough to write another tool that prints
-the same one. It speaks about the parser at commit `25aacbd1` (upstream `dev`, 2026-12-25). The
-rules are the same ones checked against Blood v0.0.22; that commit is the language this tool parses.
+the same one. It speaks about the parser at commit `325a6ea5` (upstream `dev`, 2026-12-25).
 
 ## The definition
 
@@ -153,8 +152,6 @@ types can sometimes draw a smaller one, or in rare cases a larger one:
   such as `Io` and `h.Io`. A struct can also look like something else: `S.Routes { .. }` like a
   variant, or `Late`, written without braces, like a constant.
 
-[FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often each happens.
-
 ## Which functions
 
 Every `fn` with a body, every `test`, and every method with a body in a `trait`, `service`, `layer`
@@ -184,7 +181,7 @@ Blood does not make the body say so:
   declaration.
 - `f(g())?` has one `?` for two calls, and `g` may be one that fails. Written `f(g()?)?` it counts 2.
 
-Neither is counted. [FINDINGS.md](FINDINGS.md#how-the-count-was-checked) says how often they occur.
+Neither is counted.
 
 ## Reading the parser's tree
 
@@ -219,7 +216,4 @@ a name or path that was asked for and not found are in `problems`, and the exit 
 ## Thresholds
 
 There is no built-in limit, in `clot` or in the `blood lint` rule: a repository that wants one picks
-it. **50** is a reasonable first pick. At commit `25aacbd1`, 1 in 74 functions outside tests is above
-it, and those took 1 in 10 of the small fixes that followed. No score marks the point where code
-turns bad: the share of functions that get fixed climbs steadily all the way up.
-[FINDINGS.md](FINDINGS.md) has the data.
+it. **50** is a reasonable first pick. No score marks the point where code turns bad.

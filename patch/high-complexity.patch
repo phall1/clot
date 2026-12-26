@@ -167,7 +167,7 @@ index cc902220..3d8595d9 100644
  }
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
-index 00000000..15224b02
+index 00000000..864d46c9
 --- /dev/null
 +++ b/compiler/lint/complexity.blood
 @@ -0,0 +1,376 @@
@@ -175,7 +175,7 @@ index 00000000..15224b02
 +/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
 +/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
 +/// another definition to see: a layer that fails to start, or `g` in `f(g())?`.
-+namespace blood.lint
++namespace blood.lint;
 +
 +/// A construct that chooses where control goes next.
 +@derive(Eq, Copy, Show)
@@ -549,13 +549,13 @@ index 00000000..15224b02
 +}
 diff --git a/compiler/lint/complexity_tests.blood b/compiler/lint/complexity_tests.blood
 new file mode 100644
-index 00000000..07b2796e
+index 00000000..bc5319f8
 --- /dev/null
 +++ b/compiler/lint/complexity_tests.blood
 @@ -0,0 +1,368 @@
 +/// The rules one at a time, then all together: programs drawn at random with the control-flow
 +/// graph each one means, whose cyclomatic number the score must equal.
-+namespace blood.lint
++namespace blood.lint;
 +
 +priv fn parsed(source: str) -> Vec<Function> fails { blood.Rejected } { functions(source, blood.parse_scoped(source, "")?) }
 +
@@ -922,13 +922,13 @@ index 00000000..07b2796e
 +    std.test.assert_eq(text, score(text)?, edges.len() + guards + arms.len() + 2 - nodes)
 +}
 diff --git a/compiler/lint/fixable_tests.blood b/compiler/lint/fixable_tests.blood
-index bd69c203..6c6e2958 100644
+index c8a793d3..16b88b3d 100644
 --- a/compiler/lint/fixable_tests.blood
 +++ b/compiler/lint/fixable_tests.blood
 @@ -88,9 +88,9 @@ test "separates rewrite availability from CLI fix support across every rule" {
          }
      }
-     assert !rule_has_fix(RuleId.UnmarkedCopy)
+     assert rule_fix(RuleId.UnmarkedCopy) is .None
 -    assert RULE_META.len() == 70
 +    assert RULE_META.len() == 71
      assert expr_count == 4
@@ -939,12 +939,12 @@ index bd69c203..6c6e2958 100644
      assert !LintFinding.fixable(gated)
 diff --git a/compiler/lint/high_complexity_tests.blood b/compiler/lint/high_complexity_tests.blood
 new file mode 100644
-index 00000000..51280742
+index 00000000..cbc0091f
 --- /dev/null
 +++ b/compiler/lint/high_complexity_tests.blood
 @@ -0,0 +1,58 @@
 +/// Tests for `HighComplexity` (`rules/high_complexity.blood`) and the count beneath it.
-+namespace blood.lint
++namespace blood.lint;
 +
 +priv fn complexity_lint(src: str, target: u32) -> LintReport fails { blood.Rejected, blood.Unsupported } {
 +    lint(LintSubject { source: src.clone(), ..snippet_subject_as(src, target, .Sealed)? }, LintConfig { complexity: .Some(50) })
@@ -1002,10 +1002,10 @@ index 00000000..51280742
 +    assert lint(LintSubject { path: "a_tests.blood", ..subject }, LintConfig { complexity: .Some(50) }).count_rule(.HighComplexity) == 0
 +}
 diff --git a/compiler/lint/rules.blood b/compiler/lint/rules.blood
-index 690255b9..d4ab234b 100644
+index d05a0c6f..e4ff2985 100644
 --- a/compiler/lint/rules.blood
 +++ b/compiler/lint/rules.blood
-@@ -305,6 +305,7 @@ priv fn lint_core(
+@@ -281,6 +281,7 @@ priv fn lint_core(
          || rule_on(allowed_mask, RuleId.ManualForElse)
      if rule_on(allowed_mask, RuleId.UnsafeTextPushByte) { check_unsafe_text_push_byte(subject, mut out) }
      if rule_on(allowed_mask, RuleId.SilentTryDiscard) { check_silent_try_discard(subject, mut out) }
@@ -1015,13 +1015,13 @@ index 690255b9..d4ab234b 100644
  
 diff --git a/compiler/lint/rules/high_complexity.blood b/compiler/lint/rules/high_complexity.blood
 new file mode 100644
-index 00000000..02e5b190
+index 00000000..5af30ba7
 --- /dev/null
 +++ b/compiler/lint/rules/high_complexity.blood
 @@ -0,0 +1,16 @@
 +/// `HighComplexity`: a body with more choices in it than the repo allows. Off unless `blood-lint.json` gives
 +/// a limit, since no score marks where code turns bad.
-+namespace blood.lint
++namespace blood.lint;
 +
 +priv fn check_high_complexity(subject: LintSubject, max: u64, mut out: LintReport) {
 +    if subject.def.kind is blood.DefKind.Test || uw_is_test_file(subject.path) { return }
@@ -1036,7 +1036,7 @@ index 00000000..02e5b190
 +    }
 +}
 diff --git a/compiler/lint/types.blood b/compiler/lint/types.blood
-index 4d35361d..38bf774a 100644
+index 9bd31565..5e3f4173 100644
 --- a/compiler/lint/types.blood
 +++ b/compiler/lint/types.blood
 @@ -41,6 +41,7 @@ pub enum RuleId {
@@ -1064,13 +1064,9 @@ index 4d35361d..38bf774a 100644
 +    RuleMeta { rule: .HighComplexity, tier: .Style, severity: .Advice },
  ]
  
- @inline
-@@ -274,15 +277,17 @@ pub fn LintFinding.to_diagnostic(f: LintFinding, move span: Option<ws.FileSpan>)
- 
- /// What a project turns off or opts into: whole rules (`allowed`), declarations of plain bits kept
- /// unmarked on purpose (`affine`: a cursor, a reader, a generator, where a second use should be a
--/// question), `lexicon` naming rules, and `cache_keys` (a compiler-repo opt-in scoped to non-test
-+/// question), `lexicon` naming rules, `cache_keys` (a compiler-repo opt-in scoped to non-test
+ priv fn rule_fix(r: RuleId) -> Option<LintFix> {
+@@ -272,12 +275,14 @@ pub fn LintFinding.to_diagnostic(f: LintFinding, move span: Option<ws.FileSpan>)
+ /// question), `lexicon` naming rules, and `cache_keys` (a compiler-repo opt-in scoped to non-test
  /// `compiler/` and `pkg/core/` with four owner files (`pkg/core/{identity,cache}.blood`,
  /// `compiler/ir/hash.blood`, `compiler/store_v2/wal.blood`) chosen from the canonical owners in
 -/// `docs/invariants.md`, not a general user-app preset).

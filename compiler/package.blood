@@ -1,4 +1,4 @@
-/// Parser snapshot of Blood `25aacbd1` (upstream/dev, 2026-12-25). The package is this slice of the
+/// Parser snapshot of Blood `325a6ea5` (upstream/dev, 2026-12-25). The package is this slice of the
 /// compiler and nothing else, so `clot` can parse a file without the rest of Blood.
 Package {
     name: "blood"
