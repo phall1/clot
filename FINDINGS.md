@@ -301,7 +301,8 @@ data shows no limit that is right for everyone, and Blood's style guide keeps th
 "real bugs and obvious waste only", which a high score is not. The same guide plans to retire advice
 as a severity, so the rule may need another one then. `git apply --check` succeeds on that commit.
 `blood test compiler/lint/high_complexity_tests.blood compiler/lint/complexity_tests.blood` passes on
-toolchain 0.0.23 (24 tests). The seeded count inside that package also passed 200 seeds.
+toolchain 0.0.23 (24 tests), and so does the drive test that reads `{"complexity": N}` and reports at
+the function's name. The seeded count inside that package also passed 200 seeds.
 
 The count is the same file `clot` uses, with another namespace line. At v0.0.22 it cost too little to
 measure. Four cold lints of `pkg/toml` and `compiler/syntax` took 192.6 s of processor time on average
