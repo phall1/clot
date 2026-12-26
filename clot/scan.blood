@@ -40,20 +40,35 @@ priv fn blood_files(root: str, mut unread: Vec<File>) -> Vec<str> needs { std.sy
     let dirs: Vec<str> = [root.clone()]
     while dirs.len() > 0 {
         let dir = dirs.pop() ?? break
-        let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir); continue } }
-        for name in listing.invalid { unread.push(File { path: std.path.join(dir, std.text.from_utf8_lossy(name)), problem: .Some("its name is not UTF-8") }) }
-        for entry in listing.entries {
-            let path = if dir == "." { entry.name.clone() } else { std.path.join(dir, entry.name) }
-            match entry.kind {
-                .Dir if !entry.name.starts_with(".") => dirs.push(path)
-                .File | .Symlink if is_module(entry.name) => files.push(path)
-                _ => ()
-            }
-        }
+        walk_dir(dir, mut dirs, mut files, mut unread)
     }
     files.sort()
     files
 }
+
+priv fn walk_dir(dir: str, mut dirs: Vec<str>, mut files: Vec<str>, mut unread: Vec<File>) needs { std.sys.Fs } {
+    let listing = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { .. } => { files.push(dir.clone()); return } }
+    for name in listing.invalid { unread.push(unreadable(dir, name)) }
+    for entry in listing.entries { take_entry(dir, entry.name, entry.kind, mut dirs, mut files) }
+}
+
+priv fn unreadable(dir: str, name: [u8]) -> File {
+    File { path: std.path.join(dir, std.text.from_utf8_lossy(name)), problem: .Some("its name is not UTF-8") }
+}
+
+priv fn take_entry(dir: str, name: str, kind: std.sys.FileKind, mut dirs: Vec<str>, mut files: Vec<str>) {
+    let path = child_path(dir, name)
+    if is_descended(name, kind) { dirs.push(path); return }
+    if is_module_file(name, kind) { files.push(path) }
+}
+
+priv fn child_path(dir: str, name: str) -> str {
+    if dir == "." { name.clone() } else { std.path.join(dir, name) }
+}
+
+priv fn is_descended(name: str, kind: std.sys.FileKind) -> bool { kind is .Dir && !name.starts_with(".") }
+
+priv fn is_module_file(name: str, kind: std.sys.FileKind) -> bool { (kind is .File || kind is .Symlink) && is_module(name) }
 
 priv fn is_module(name: str) -> bool {
     name.ends_with(".blood") && name != "package.blood" && name != "workspace.blood"

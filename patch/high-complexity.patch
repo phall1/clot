@@ -150,10 +150,10 @@ index 476742249..14f7b7395 100644
      let empty_wiring = Map.new<blood_core.DefId, blood.lint.Wiring>()
 diff --git a/compiler/lint/complexity.blood b/compiler/lint/complexity.blood
 new file mode 100644
-index 000000000..8e7004736
+index 000000000..000000000
 --- /dev/null
 +++ b/compiler/lint/complexity.blood
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,584 @@
 +/// Cyclomatic complexity of Blood, read off the parsed tree: one, plus one for each way control can
 +/// go besides the first at every point the body chooses. The checker wants a `?`, `??`, `try` or `catch`
 +/// for a call that can fail, so the tree shows nearly every such choice. It cannot show one that takes
@@ -169,20 +169,14 @@ index 000000000..8e7004736
 +@derive(Copy)
 +pub struct Decision { pub choice: Choice, pub within: blood.TextSpan }
 +
++priv const WORDS: [(Choice, str); 12] = [
++    (.If, "if"), (.Guard, "if"), (.Filter, "if"), (.While, "while"), (.For, "for"), (.LetElse, "else"),
++    (.And, "&&"), (.Or, "||"), (.Default, "??"), (.Propagate, "?"), (.Try, "try"), (.Timeout, "with_timeout"),
++]
++
 +pub fn Choice.word(c: Choice) -> Option<str> {
-+    match c {
-+        .If | .Guard | .Filter => .Some("if")
-+        .While => .Some("while")
-+        .For => .Some("for")
-+        .LetElse => .Some("else")
-+        .And => .Some("&&")
-+        .Or => .Some("||")
-+        .Default => .Some("??")
-+        .Propagate => .Some("?")
-+        .Try => .Some("try")
-+        .Timeout => .Some("with_timeout")
-+        .Arm | .WideArm | .Caught | .Catch | .Racer => .None
-+    }
++    for (choice, word) in WORDS { if choice == c { return .Some(word.clone()) } }
++    .None
 +}
 +
 +pub struct Function { pub name: str, pub span: blood.TextSpan, pub body: blood.TextSpan, pub decisions: Vec<Decision> }
@@ -226,15 +220,32 @@ index 000000000..8e7004736
 +/// Every decision under `body`, inner before outer. The parser pushes a node after its children and
 +/// never abandons one, so a body is the run of the arena that ends at its root.
 +priv fn decisions(tree: blood.Surface, generators: [blood.TextSpan], body: blood.SurfaceExprId) -> Vec<Decision> {
-+    let last = body.index()
-+    let first = last
-+    while first > 0 && tree.exprs[first - 1].span.lo >= tree.exprs[last].span.lo { first -= 1 }
-+    let quotes = [e.span for e in tree.exprs[first..last + 1] if e.kind is .Quote { .. }]
++    let (first, last) = body_range(tree, body)
++    let quotes = quote_spans(tree, first, last)
 +    let out: Vec<Decision> = []
 +    for e in tree.exprs[first..last + 1] {
-+        if quotes.is_empty() || enclosing(quotes, e.span) == enclosing(generators, e.span) { push_choices(mut out, tree, e) }
++        if counts_here(quotes, generators, e.span) { push_choices(mut out, tree, e) }
 +    }
 +    out
++}
++
++priv fn body_range(tree: blood.Surface, body: blood.SurfaceExprId) -> (u64, u64) {
++    let last = body.index()
++    let first = last
++    while in_body(tree, first, last) { first -= 1 }
++    (first, last)
++}
++
++priv fn in_body(tree: blood.Surface, first: u64, last: u64) -> bool {
++    first > 0 && tree.exprs[first - 1].span.lo >= tree.exprs[last].span.lo
++}
++
++priv fn quote_spans(tree: blood.Surface, first: u64, last: u64) -> Vec<blood.TextSpan> {
++    [e.span for e in tree.exprs[first..last + 1] if e.kind is .Quote { .. }]
++}
++
++priv fn counts_here(quotes: [blood.TextSpan], generators: [blood.TextSpan], at: blood.TextSpan) -> bool {
++    quotes.is_empty() || enclosing(quotes, at) == enclosing(generators, at)
 +}
 +
 +/// How many of `spans` hold `at`. A `quote` is code the definition returns, not code it runs; the
@@ -249,69 +260,142 @@ index 000000000..8e7004736
 +/// Every generator spliced into a quote, wherever a template takes one.
 +priv fn generator_spans(tree: blood.Surface) -> Vec<blood.TextSpan> {
 +    let ids: Vec<blood.SurfaceExprId> = []
-+    for e in tree.exprs {
-+        match e.kind {
-+            .Splice { expr } | .SpliceList { expr } | .SpliceField { name: expr, .. } => ids.push(expr)
-+            .QuoteMatch { arms, .. } => for a in arms { if a is .Splice { expr } { ids.push(expr) } }
-+            _ => ()
-+        }
-+    }
-+    for t in tree.types { if t.kind is .Splice { expr } { ids.push(expr) } }
-+    for p in tree.pats {
-+        match p.kind {
-+            .Splice { expr } => ids.push(expr)
-+            .QuoteVariant { owner, variant, .. } => {
-+                ids.push(owner)
-+                if variant is .Some(expr) { ids.push(expr) }
-+            }
-+            _ => ()
-+        }
-+    }
++    for e in tree.exprs { push_expr_generator(mut ids, e) }
++    push_type_generators(mut ids, tree)
++    for p in tree.pats { push_pat_generator(mut ids, p) }
 +    [tree.exprs[id.index()].span for id in ids]
 +}
 +
-+priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
-+    match e.kind {
-+        .If { cond, .. } => out.push(gap(tree, .If, e.span.lo, cond))
-+        .While { cond, .. } => out.push(gap(tree, .While, e.span.lo, cond))
-+        .For { start, .. } => out.push(gap(tree, .For, e.span.lo, start))
-+        .Comprehension { item, source, end, filter, .. } => {
-+            out.push(between(tree, .For, item, source))
-+            if filter is .Some(cond) { out.push(between(tree, .Filter, end ?? source, cond)) }
-+        }
-+        .Match { arms, .. } => push_arms(mut out, tree, .Arm, arms, false)
-+        .LetPat { value, otherwise: .Some(other), .. } if !(tree.exprs[other.index()].kind is .Assert { .. }) =>
-+            out.push(between(tree, .LetElse, value, other))
-+        .Binary { op: .And, lhs, rhs } => out.push(between(tree, .And, lhs, rhs))
-+        .Binary { op: .Or, lhs, rhs } => out.push(between(tree, .Or, lhs, rhs))
-+        _ => push_failures(mut out, tree, e)
-+    }
++priv fn push_type_generators(mut ids: Vec<blood.SurfaceExprId>, tree: blood.Surface) {
++    for t in tree.types { if t.kind is .Splice { expr } { ids.push(expr) } }
 +}
 +
-+/// The ways out of a call that may fail, run late or lose a race.
-+priv fn push_failures(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++priv fn push_expr_generator(mut ids: Vec<blood.SurfaceExprId>, e: blood.SurfaceExpr) {
 +    match e.kind {
-+        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
-+        .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
-+        .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
-+        .TryResult { operand } if !(tree.exprs[operand.index()].kind is .Block { .. }) => out.push(gap(tree, .Try, e.span.lo, operand))
-+        .WithTimeout { duration, .. } => out.push(gap(tree, .Timeout, e.span.lo, duration))
-+        .Race { arms, .. } => for arm in arms[1..] { out.push(Decision { choice: .Racer, within: tree.exprs[arm.index()].span }) }
++        .Splice { expr } | .SpliceList { expr } | .SpliceField { name: expr, .. } => ids.push(expr)
++        .QuoteMatch { arms, .. } => for a in arms { if a is .Splice { expr } { ids.push(expr) } }
 +        _ => ()
 +    }
 +}
 +
++priv fn push_pat_generator(mut ids: Vec<blood.SurfaceExprId>, p: blood.SurfacePat) {
++    match p.kind {
++        .Splice { expr } => ids.push(expr)
++        .QuoteVariant { owner, variant, .. } => {
++            ids.push(owner)
++            if variant is .Some(expr) { ids.push(expr) }
++        }
++        _ => ()
++    }
++}
++
++priv fn push_choices(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++    if push_keyword(mut out, tree, e) { return }
++    if push_form(mut out, tree, e) { return }
++    push_failures(mut out, tree, e)
++}
++
++priv fn push_form(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) -> bool {
++    match e.kind {
++        .Comprehension { item, source, end, filter, .. } => { push_comprehension(mut out, tree, item, source, end, filter); true }
++        .Match { arms, .. } => { push_arms(mut out, tree, .Arm, arms, false); true }
++        .LetPat { value, otherwise, .. } => push_let_else(mut out, tree, value, otherwise)
++        .Binary { op, lhs, rhs } => push_binary(mut out, tree, op, lhs, rhs)
++        _ => false
++    }
++}
++
++priv fn keyword_at(e: blood.SurfaceExpr) -> Option<(Choice, blood.SurfaceExprId)> {
++    match e.kind {
++        .If { cond, .. } => .Some((.If, cond))
++        .While { cond, .. } => .Some((.While, cond))
++        .For { start, .. } => .Some((.For, start))
++        _ => .None
++    }
++}
++
++priv fn push_keyword(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) -> bool {
++    let .Some((choice, next)) = keyword_at(e) else { return false }
++    out.push(gap(tree, choice, e.span.lo, next))
++    true
++}
++
++priv fn push_comprehension(mut out: Vec<Decision>, tree: blood.Surface, item: blood.SurfaceExprId, source: blood.SurfaceExprId, end: Option<blood.SurfaceExprId>, filter: Option<blood.SurfaceExprId>) {
++    out.push(between(tree, .For, item, source))
++    let .Some(cond) = filter else { return }
++    out.push(between(tree, .Filter, end ?? source, cond))
++}
++
++/// A `let` pattern that is not `let assert`. Other `let`s are not choices.
++priv fn push_let_else(mut out: Vec<Decision>, tree: blood.Surface, value: blood.SurfaceExprId, otherwise: Option<blood.SurfaceExprId>) -> bool {
++    let .Some(other) = otherwise else { return false }
++    if tree.exprs[other.index()].kind is .Assert { .. } { return false }
++    out.push(between(tree, .LetElse, value, other))
++    true
++}
++
++priv fn push_binary(mut out: Vec<Decision>, tree: blood.Surface, op: std.meta.BinOp, lhs: blood.SurfaceExprId, rhs: blood.SurfaceExprId) -> bool {
++    let choice = match op { .And => Choice.And, .Or => Choice.Or, _ => return false }
++    out.push(between(tree, choice, lhs, rhs))
++    true
++}
++
++/// The ways out of a call that may fail, run late or lose a race.
++priv fn push_failures(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++    if push_late(mut out, tree, e) { return }
++    push_call_failure(mut out, tree, e)
++}
++
++priv fn push_late(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) -> bool {
++    match e.kind {
++        .WithTimeout { duration, .. } => { out.push(gap(tree, .Timeout, e.span.lo, duration)); true }
++        .Race { arms, .. } => { push_race(mut out, tree, arms); true }
++        _ => false
++    }
++}
++
++priv fn push_race(mut out: Vec<Decision>, tree: blood.Surface, arms: [blood.SurfaceExprId]) {
++    for arm in arms[1..] { out.push(Decision { choice: .Racer, within: tree.exprs[arm.index()].span }) }
++}
++
++priv fn push_call_failure(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr) {
++    match e.kind {
++        .Try { arms, pass_on, .. } => push_arms(mut out, tree, .Catch, arms, pass_on)
++        .Default { operand, fallback } => out.push(between(tree, .Default, operand, fallback))
++        .Propagate { operand } => out.push(failure(tree.exprs[operand.index()].span, e.span.hi))
++        .TryResult { operand } => push_try_result(mut out, tree, e, operand)
++        _ => ()
++    }
++}
++
++priv fn push_try_result(mut out: Vec<Decision>, tree: blood.Surface, e: blood.SurfaceExpr, operand: blood.SurfaceExprId) {
++    if tree.exprs[operand.index()].kind is .Block { .. } { return }
++    out.push(gap(tree, .Try, e.span.lo, operand))
++}
++
 +/// `passes_on` is a last arm `_ => ?`, which is not in `arms`.
 +priv fn push_arms(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arms: Vec<blood.SurfaceArm>, passes_on: bool) {
-+    let guarded = for arm in arms { if arm.guard is .Some(_) { break true } } else { false }
-+    let counted = if guarded { choices_of_arms(tree, choice, arms, passes_on) } else { Option.Some(each_but_last(arms, passes_on)) }
++    let (named, choices) = arm_choices(tree, choice, arms, passes_on)
++    for i in 0..arms.len() { push_one_arm(mut out, tree, named, arms[i], choices[i]) }
++}
++
++priv fn any_guard(arms: [blood.SurfaceArm]) -> bool {
++    for arm in arms { if arm.guard is .Some(_) { return true } }
++    false
++}
++
++priv fn arm_choices(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> (Choice, Vec<u64>) {
++    if !any_guard(arms) { return (choice, each_but_last(arms, passes_on)) }
++    let counted = choices_of_arms(tree, choice, arms, passes_on)
 +    let named = if counted is .None { Choice.WideArm } else { choice }
-+    let choices = counted ?? each_but_last(arms, passes_on)
-+    for i in 0..arms.len() {
-+        let span = tree.pats[arms[i].pat.index()].span
-+        for _ in 0..choices[i] { out.push(Decision { choice: named, within: span }) }
-+        if arms[i].guard is .Some(cond) { out.push(gap(tree, .Guard, span.hi, cond)) }
-+    }
++    (named, counted ?? each_but_last(arms, passes_on))
++}
++
++priv fn push_one_arm(mut out: Vec<Decision>, tree: blood.Surface, choice: Choice, arm: blood.SurfaceArm, times: u64) {
++    let span = tree.pats[arm.pat.index()].span
++    for _ in 0..times { out.push(Decision { choice, within: span }) }
++    let .Some(cond) = arm.guard else { return }
++    out.push(gap(tree, .Guard, span.hi, cond))
 +}
 +
 +/// How many choices each arm makes when none has a guard.
@@ -324,18 +408,35 @@ index 000000000..8e7004736
 +/// `.None` for a `match` too wide to try every value on.
 +priv fn choices_of_arms(tree: blood.Surface, choice: Choice, arms: [blood.SurfaceArm], passes_on: bool) -> Option<Vec<u64>> {
 +    let shapes = shapes_of(tree, choice, arms)
-+    // Which arms each place leads to. Place 0 is the top, and `i + 1` is below the guard of arm `i`.
++    let leads = leads_of(arms, shapes, passes_on)?
++    .Some(tally_leads(leads, arms.len()))
++}
++
++/// Which arms each place leads to. Place 0 is the top, and `i + 1` is below the guard of arm `i`.
++priv fn leads_of(arms: [blood.SurfaceArm], shapes: [Vec<Shape>], passes_on: bool) -> Option<Vec<Vec<bool>>> {
 +    let leads: Vec<Vec<bool>> = [Vec.filled(arms.len() + 1, false) for _ in 0..=arms.len()]
-+    let .Some(values) = values_of(shapes, if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 }) else { return .None }
-+    for value in values {
-+        for (place, arm) in steps(arms, shapes, value, passes_on) { leads[place][arm] = true }
-+    }
-+    let out: Vec<u64> = Vec.filled(arms.len(), 0)
-+    for row in leads {
-+        let ways = [i for i in 0..row.len() if row[i]]
-+        for k in 1..ways.len() { out[ways[k - 1]] += 1 }
-+    }
-+    .Some(out)
++    let .Some(values) = values_of(shapes, value_depth(arms, shapes, passes_on)) else { return .None }
++    for value in values { note_steps(mut leads, arms, shapes, value, passes_on) }
++    .Some(leads)
++}
++
++priv fn value_depth(arms: [blood.SurfaceArm], shapes: [Vec<Shape>], passes_on: bool) -> u64 {
++    if passes_on || ends_in_any(arms, shapes) { 2 } else { 3 }
++}
++
++priv fn note_steps(mut leads: Vec<Vec<bool>>, arms: [blood.SurfaceArm], shapes: [Vec<Shape>], value: [Shape], passes_on: bool) {
++    for (place, arm) in steps(arms, shapes, value, passes_on) { leads[place][arm] = true }
++}
++
++priv fn tally_leads(leads: [Vec<bool>], arms: u64) -> Vec<u64> {
++    let out: Vec<u64> = Vec.filled(arms, 0)
++    for row in leads { add_ways(mut out, row) }
++    out
++}
++
++priv fn add_ways(mut out: Vec<u64>, row: [bool]) {
++    let ways = [i for i in 0..row.len() if row[i]]
++    for k in 1..ways.len() { out[ways[k - 1]] += 1 }
 +}
 +
 +/// Each arm's pattern. In a `catch`, a struct names one error among several.
@@ -374,25 +475,42 @@ index 000000000..8e7004736
 +/// only make more arms match, and what matters is the arm control comes from, the arm it goes to and
 +/// one without a guard.
 +priv fn values_of(arms: [Vec<Shape>], most: u64) -> Option<Vec<Vec<Shape>>> {
++    let patterns = pattern_count(arms)?
++    let out: Vec<Vec<Shape>> = [[]]
++    for arm in arms { extend_values(mut out, arm, most, patterns)? }
++    .Some(out)
++}
++
++priv fn pattern_count(arms: [Vec<Shape>]) -> Option<u64> {
 +    let patterns: u64 = 0
 +    for arm in arms {
 +        if arm.len() > MOST_SHAPES { return .None }
 +        patterns += arm.len()
 +    }
-+    let out: Vec<Vec<Shape>> = [[]]
-+    for arm in arms {
-+        let above = out.len()
-+        for shape in arm {
-+            for i in 0..above {
-+                if out[i].len() == most || shape.is_any() || out[i].contains(shape) || !shape.overlaps_all(out[i]) { continue }
-+                let both = out[i].clone()
-+                both.push(shape.clone())
-+                out.push(both)
-+                if out.len() * patterns > MOST_TRIES { return .None }
-+            }
++    .Some(patterns)
++}
++
++priv fn extend_values(mut out: Vec<Vec<Shape>>, arm: [Shape], most: u64, patterns: u64) -> Option<()> {
++    let above = out.len()
++    for shape in arm {
++        for i in 0..above {
++            if skip_value(out[i], shape, most) { continue }
++            let both = out[i].clone()
++            both.push(shape.clone())
++            out.push(both)
++            if out.len() * patterns > MOST_TRIES { return .None }
 +        }
 +    }
-+    .Some(out)
++    .Some(())
++}
++
++priv fn skip_value(have: [Shape], shape: Shape, most: u64) -> bool {
++    have.len() == most || shape.is_any() || holds(have, shape) || !shape.overlaps_all(have)
++}
++
++priv fn holds(have: [Shape], shape: Shape) -> bool {
++    for h in have { if h == shape { return true } }
++    false
 +}
 +
 +priv fn takes(arm: [Shape], value: [Shape]) -> bool {
@@ -410,20 +528,46 @@ index 000000000..8e7004736
 +/// One shape for each way to pick a side of every `|` in `pat`.
 +priv fn Shape.each_of(tree: blood.Surface, pat: blood.SurfacePatId) -> Vec<Shape> {
 +    match tree.pats[pat.index()].kind {
-+        .Or { alts } => {
-+            let out: Vec<Shape> = []
-+            for alt in alts { out.append_move(Shape.each_of(tree, alt)) }
-+            out
-+        }
-+        .Tuple { items } => Shape { name: "()", only: true }.with_parts(tree, [blood.SurfacePatField { name: "$i", pat: items[i] } for i in 0..items.len()])
-+        .Variant { path, fields, braced, .. } => Shape { name: path.clone(), only: braced && names_struct(path) }.with_parts(tree, fields)
-+        // A capital or a dot makes it the name of a constant or a variant, and not a new one.
-+        .Name { path } if path.contains(".") || is_capital(path.byte(0)) => [Shape { name: path.clone() }]
-+        .Name { .. } | .Wildcard | .Lit { spelling: "()" } => [Shape { name: "_" }]
-+        .Lit { spelling } => [Shape { name: "=$spelling" }]
-+        _ => [Shape { name: "=${pat.index()}" }]
++        .Or { alts } => each_alt(tree, alts)
++        .Tuple { items } => Shape { name: "()", only: true }.with_parts(tree, positional(items))
++        .Variant { path, fields, braced, .. } => variant_shape(path, braced).with_parts(tree, fields)
++        _ => [leaf_shape(tree, pat)]
 +    }
 +}
++
++priv fn leaf_shape(tree: blood.Surface, pat: blood.SurfacePatId) -> Shape {
++    match tree.pats[pat.index()].kind {
++        .Name { path } => name_shape(path)
++        .Wildcard => any_shape()
++        .Lit { spelling } => lit_shape(spelling)
++        _ => Shape { name: "=${pat.index()}" }
++    }
++}
++
++priv fn each_alt(tree: blood.Surface, alts: [blood.SurfacePatId]) -> Vec<Shape> {
++    let out: Vec<Shape> = []
++    for alt in alts { out.append_move(Shape.each_of(tree, alt)) }
++    out
++}
++
++priv fn positional(items: [blood.SurfacePatId]) -> Vec<blood.SurfacePatField> {
++    [blood.SurfacePatField { name: "$i", pat: items[i] } for i in 0..items.len()]
++}
++
++priv fn variant_shape(path: str, braced: bool) -> Shape {
++    Shape { name: path.clone(), only: braced && names_struct(path) }
++}
++
++/// A capital or a dot makes it the name of a constant or a variant, and not a new one.
++priv fn name_shape(path: str) -> Shape {
++    if path.contains(".") || is_capital(path.byte(0)) { Shape { name: path.clone() } } else { any_shape() }
++}
++
++priv fn lit_shape(spelling: str) -> Shape {
++    if spelling == "()" { any_shape() } else { Shape { name: "=$spelling" } }
++}
++
++priv fn any_shape() -> Shape { Shape { name: "_" } }
 +
 +/// The checker refuses a pattern that `|` makes into more shapes than this.
 +priv const MOST_SHAPES: u64 = 1024
@@ -432,18 +576,28 @@ index 000000000..8e7004736
 +priv fn Shape.with_parts(shape: Shape, tree: blood.Surface, fields: [blood.SurfacePatField]) -> Vec<Shape> {
 +    let out = [shape.clone()]
 +    for f in fields {
-+        let next: Vec<Shape> = []
-+        for part in Shape.each_of(tree, f.pat) {
-+            for whole in out {
-+                let more = whole.clone()
-+                if !part.is_any() { more.parts.push(Part { name: f.name.clone(), shape: part.clone() }) }
-+                next.push(more)
-+                if next.len() > MOST_SHAPES { return next }
-+            }
-+        }
++        let next = widen(out, Shape.each_of(tree, f.pat), f.name)
++        if next.len() > MOST_SHAPES { return next }
 +        out = next
 +    }
 +    out
++}
++
++priv fn widen(out: [Shape], parts: [Shape], name: str) -> Vec<Shape> {
++    let next: Vec<Shape> = []
++    for part in parts {
++        for whole in out {
++            next.push(with_part(whole, part, name))
++            if next.len() > MOST_SHAPES { return next }
++        }
++    }
++    next
++}
++
++priv fn with_part(whole: Shape, part: Shape, name: str) -> Shape {
++    let more = whole.clone()
++    if !part.is_any() { more.parts.push(Part { name: name.clone(), shape: part.clone() }) }
++    more
 +}
 +
 +/// `_`, a new name, or a tuple or struct whose parts take anything.
@@ -452,8 +606,18 @@ index 000000000..8e7004736
 +/// Whether `shape` matches every value that all of `others` match, as far as they are written.
 +priv fn Shape.covers(shape: Shape, others: [Shape]) -> bool {
 +    if shape.is_any() { return true }
-+    let alike = if others.is_empty() { shape.only } else { for o in others { if same_name(shape.name, o.name) { break true } } else { false } }
-+    alike && for part in shape.parts { if !part.shape.covers(asked(others, part.name)) { break false } } else { true }
++    same_family(shape, others) && parts_cover(shape, others)
++}
++
++priv fn same_family(shape: Shape, others: [Shape]) -> bool {
++    if others.is_empty() { return shape.only }
++    for o in others { if same_name(shape.name, o.name) { return true } }
++    false
++}
++
++priv fn parts_cover(shape: Shape, others: [Shape]) -> bool {
++    for part in shape.parts { if !part.shape.covers(asked(others, part.name)) { return false } }
++    true
 +}
 +
 +priv fn Shape.overlaps_all(shape: Shape, others: [Shape]) -> bool {
@@ -464,7 +628,17 @@ index 000000000..8e7004736
 +priv fn Shape.overlaps(a: Shape, b: Shape) -> bool {
 +    if a.is_any() || b.is_any() { return true }
 +    if !same_name(a.name, b.name) { return false }
-+    for p in a.parts { if for q in b.parts { if same_field(p.name, q.name) { break !p.shape.overlaps(q.shape) } } else { false } { break false } } else { true }
++    parts_overlap(a, b)
++}
++
++priv fn parts_overlap(a: Shape, b: Shape) -> bool {
++    for p in a.parts { if part_misses(p, b.parts) { return false } }
++    true
++}
++
++priv fn part_misses(p: Part, parts: [Part]) -> bool {
++    for q in parts { if same_field(p.name, q.name) { return !p.shape.overlaps(q.shape) } }
++    false
 +}
 +
 +/// A field is written by position or by name. Where both ways meet, as in `.Some(x)` and
@@ -514,31 +688,57 @@ index 000000000..8e7004736
 +
 +priv const CHOICES: [Choice; 17] = [.Propagate, .Arm, .WideArm, .If, .And, .Or, .For, .While, .LetElse, .Default, .Try, .Catch, .Caught, .Guard, .Filter, .Timeout, .Racer]
 +
++priv const NOUNS: [(Choice, str); 7] = [
++    (.Arm, "match arm"), (.WideArm, "arm too wide to count exactly"), (.Catch, "catch arm"),
++    (.Caught, "caught call"), (.Guard, "guard"), (.Filter, "filter"), (.Racer, "race arm"),
++]
++
 +priv fn Choice.count_text(c: Choice, n: u64) -> str {
-+    let noun = match c {
-+        .Arm => "match arm"
-+        .WideArm => "arm too wide to count exactly"
-+        .Catch => "catch arm"
-+        .Caught => "caught call"
-+        .Guard => "guard"
-+        .Filter => "filter"
-+        .Racer => "race arm"
-+        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => return "$n `${c.word() ?? ""}`"
++    if shows_word(c) { return "$n `${c.word() ?? ""}`" }
++    let noun = noun_of(c)
++    if n == 1 { "1 $noun" } else { counted(c, n, noun) }
++}
++
++/// Guard and filter have a word, `if`, but the breakdown names them apart from `if`.
++priv fn shows_word(c: Choice) -> bool {
++    match c {
++        .If | .While | .For | .And | .Or | .LetElse | .Default | .Propagate | .Try | .Timeout => true
++        _ => false
 +    }
-+    if n == 1 { "1 $noun" } else if c == .WideArm { "$n arms too wide to count exactly" } else { "$n ${noun}s" }
++}
++
++priv fn noun_of(c: Choice) -> str {
++    for (choice, noun) in NOUNS { if choice == c { return noun.clone() } }
++    ""
++}
++
++priv fn counted(c: Choice, n: u64, noun: str) -> str {
++    if c == .WideArm { "$n arms too wide to count exactly" } else { "$n ${noun}s" }
 +}
 +
 +/// The choices behind a score, most common first: ``14 `?`, 9 match arms, 5 `if` ``.
 +pub fn breakdown(decisions: [Decision]) -> str {
-+    let tally: Vec<(u64, Choice)> = []
-+    for c in CHOICES {
-+        let n: u64 = 0
-+        for d in decisions { if d.choice == c { n += 1 } }
-+        if n > 0 { tally.push((n, c)) }
-+    }
++    let tally = tally_of(decisions)
 +    tally.sort_by { a, b => b.0.cmp(a.0) }
 +    std.text.join([c.count_text(n) for (n, c) in tally], ", ")
 +}
++
++priv fn tally_of(decisions: [Decision]) -> Vec<(u64, Choice)> {
++    let tally: Vec<(u64, Choice)> = []
++    for c in CHOICES { push_tally(mut tally, c, count_choice(decisions, c)) }
++    tally
++}
++
++priv fn push_tally(mut tally: Vec<(u64, Choice)>, c: Choice, n: u64) {
++    if n > 0 { tally.push((n, c)) }
++}
++
++priv fn count_choice(decisions: [Decision], c: Choice) -> u64 {
++    let n: u64 = 0
++    for d in decisions { if d.choice == c { n += 1 } }
++    n
++}
+
 diff --git a/compiler/lint/complexity_tests.blood b/compiler/lint/complexity_tests.blood
 new file mode 100644
 index 000000000..bac81ff60

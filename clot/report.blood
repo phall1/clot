@@ -90,40 +90,75 @@ priv fn render_explained(file: File, f: Function) -> str {
     let out = "${f.name} scores ${f.complexity()}: 1"
     if f.decisions.len() > 0 { out.push(", plus ${breakdown(f.decisions)}") }
     out.push("\n --> ${file.path}:$head:$column\n      |\n")
+    write_marks(mut out, file, lines, f)
+    write_rarity(mut out, f.complexity())
+    out
+}
+
+priv fn write_marks(mut out: str, file: File, lines: Lines, f: Function) {
     let marks = [mark(file.source, d) for d in f.decisions]
     marks.sort_by { a, b => a.lo.cmp(b.lo) }
     let next: u64 = 0
-    while next < marks.len() {
-        let (line, _) = lines.place(marks[next].lo)
-        let (lo, hi) = lines.span(file.source, line)
-        let start = next
-        while next < marks.len() && marks[next].lo.to_u64() < hi { next += 1 }
-        out.push("${pad(line)} | ${file.source[lo..hi]}\n      | ${underline(file.source, lo, hi, marks[start..next])} +${next - start}\n")
-    }
+    while next < marks.len() { next = write_mark_line(mut out, file, lines, marks, next) }
+}
+
+priv fn write_mark_line(mut out: str, file: File, lines: Lines, marks: [blood.TextSpan], next: u64) -> u64 {
+    let (line, _) = lines.place(marks[next].lo)
+    let (lo, hi) = lines.span(file.source, line)
+    let start = next
+    let end = advance_marks(marks, next, hi)
+    out.push("${pad(line)} | ${file.source[lo..hi]}\n      | ${underline(file.source, lo, hi, marks[start..end])} +${end - start}\n")
+    end
+}
+
+priv fn advance_marks(marks: [blood.TextSpan], next: u64, hi: u64) -> u64 {
+    let at = next
+    while at < marks.len() && marks[at].lo.to_u64() < hi { at += 1 }
+    at
+}
+
+priv fn write_rarity(mut out: str, complexity: u64) {
     for (least, one_in) in RARITY {
-        if f.complexity() >= least { out.push("      = 1 in $one_in functions in Blood's own repository scores $least or more\n"); break }
+        if complexity >= least { out.push("      = 1 in $one_in functions in Blood's own repository scores $least or more\n"); return }
     }
-    out
 }
 
 /// A caret where each mark starts, then `~` to its end or the end of the line. Marks come in order, so
 /// one inside another is drawn over it. Other text becomes the space it takes.
 priv fn underline(source: str, lo: u64, hi: u64, marks: [blood.TextSpan]) -> str {
-    let row: Vec<str> = [if source.byte(i) == '\t' { "\t" } else { " " } for i in lo..hi]
+    let row: Vec<str> = [blank_cell(source, i) for i in lo..hi]
+    let end = paint_marks(mut row, lo, hi, marks)
+    write_cells(source, lo, end, row)
+}
+
+priv fn blank_cell(source: str, i: u64) -> str { if source.byte(i) == '\t' { "\t" } else { " " } }
+
+priv fn paint_marks(mut row: Vec<str>, lo: u64, hi: u64, marks: [blood.TextSpan]) -> u64 {
     let end = lo
     for m in marks {
         end = std.num.max(end, std.num.min(m.hi.to_u64(), hi))
-        for i in m.lo.to_u64()..std.num.min(m.hi.to_u64(), hi) { row[i - lo] = if i == m.lo.to_u64() { "^" } else { "~" } }
+        paint_one(mut row, lo, hi, m)
     }
+    end
+}
+
+priv fn paint_one(mut row: Vec<str>, lo: u64, hi: u64, m: blood.TextSpan) {
+    for i in m.lo.to_u64()..std.num.min(m.hi.to_u64(), hi) { row[i - lo] = if i == m.lo.to_u64() { "^" } else { "~" } }
+}
+
+priv fn write_cells(source: str, lo: u64, end: u64, row: [str]) -> str {
     let out = ""
     let at = lo
     while at < end {
         let next = std.text.next_grapheme(source, at)
-        let cells = if source.byte(at) == '\t' { 1 } else { std.text.str_width_range(source, at, next) }
-        for _ in 0..cells { out.push(row[at - lo]) }
+        for _ in 0..cell_width(source, at, next) { out.push(row[at - lo]) }
         at = next
     }
     out
+}
+
+priv fn cell_width(source: str, at: u64, next: u64) -> u64 {
+    if source.byte(at) == '\t' { 1 } else { std.text.str_width_range(source, at, next) }
 }
 
 @derive(std.Json)

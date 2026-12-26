@@ -44,12 +44,19 @@ pub fn Function.is_named(f: Function, query: str) -> bool { !query.is_empty() &&
 
 /// Leaves only the functions that `names` asks for, and gives the names that no function has.
 priv fn keep_named(mut files: Vec<File>, names: [str]) -> Vec<str> {
-    for file in mut files {
-        file.functions.retain { f => for name in names { if f.is_named(name) { break true } } else { false } }
-    }
+    for file in mut files { file.functions.retain { f => named_by(f, names) } }
     let missing = names.to_vec()
-    for file in files { for f in file.functions { missing.retain { name => !f.is_named(name) } } }
+    for file in files { drop_found(mut missing, file) }
     missing
+}
+
+priv fn named_by(f: Function, names: [str]) -> bool {
+    for name in names { if f.is_named(name) { return true } }
+    false
+}
+
+priv fn drop_found(mut missing: Vec<str>, file: File) {
+    for f in file.functions { missing.retain { name => !f.is_named(name) } }
 }
 
 priv fn render(files: [File], problems: Vec<Problem>, opts: Cli, by_name: bool) -> (str, bool) needs { std.tasks.Tasks } {
@@ -57,22 +64,52 @@ priv fn render(files: [File], problems: Vec<Problem>, opts: Cli, by_name: bool) 
     let total = ranked.len()
     let max = opts.max ?? 0
     let over = ranked.view_of().partition_point { r => r.complexity > max }
-    if opts.max is .Some(_) { ranked.truncate(over) } else if !by_name { ranked.truncate(SHOWN) }
-    let text = if opts.json { render_json(files, problems, max) } else if by_name { render_each(files, ranked) } else { render_ranking(files, ranked, total) }
-    (text, opts.max is .Some(_) && over > 0)
+    keep_shown(mut ranked, opts, by_name, over)
+    (rendered(files, problems, ranked, opts, by_name, max, total), over_limit(opts, over))
 }
+
+priv fn keep_shown(mut ranked: Vec<Ranked>, opts: Cli, by_name: bool, over: u64) {
+    if opts.max is .Some(_) { ranked.truncate(over); return }
+    if !by_name { ranked.truncate(SHOWN) }
+}
+
+priv fn rendered(files: [File], problems: Vec<Problem>, ranked: [Ranked], opts: Cli, by_name: bool, max: u64, total: u64) -> str needs { std.tasks.Tasks } {
+    if opts.json { return render_json(files, problems, max) }
+    if by_name { return render_each(files, ranked) }
+    render_ranking(files, ranked, total)
+}
+
+priv fn over_limit(opts: Cli, over: u64) -> bool { opts.max is .Some(_) && over > 0 }
 
 priv fn run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let targets = Targets.of(opts.targets)?
     let files = scan(targets.paths)
-    let problems = [Problem { file: f.path.clone(), message: message.clone() } for f in files if f.problem is .Some(message)]
-    if files.is_empty() { problems.push(Problem { file: std.text.join(targets.paths, ", "), message: "no Blood files here" }) }
-    if !targets.names.is_empty() {
-        for name in keep_named(mut files, targets.names) { problems.push(Problem { file: name.clone(), message: "no path or function has this name" }) }
-    }
+    let problems = collect_problems(mut files, targets)
     let (text, over) = render(files, problems, opts, !targets.names.is_empty())
     std.sys.Stdio.write_out(text)?
+    write_problems(problems)
+    status_of(problems, over)
+}
+
+priv fn collect_problems(mut files: Vec<File>, targets: Targets) -> Vec<Problem> {
+    let problems = [Problem { file: f.path.clone(), message: message.clone() } for f in files if f.problem is .Some(message)]
+    if files.is_empty() { problems.push(Problem { file: std.text.join(targets.paths, ", "), message: "no Blood files here" }) }
+    add_missing_names(mut problems, mut files, targets)
+    problems
+}
+
+priv fn add_missing_names(mut problems: Vec<Problem>, mut files: Vec<File>, targets: Targets) {
+    if targets.names.is_empty() { return }
+    for name in keep_named(mut files, targets.names) {
+        problems.push(Problem { file: name.clone(), message: "no path or function has this name" })
+    }
+}
+
+priv fn write_problems(problems: [Problem]) needs { std.sys.Stdio } {
     for p in problems { std.sys.Stdio.eprintln("clot: ${p.file}: ${p.message}") }
+}
+
+priv fn status_of(problems: [Problem], over: bool) -> u8 {
     if !problems.is_empty() { 2 } else if over { 1 } else { 0 }
 }
 
