@@ -30,6 +30,22 @@ part of Blood. The same count is a `blood lint` rule in [patch/](patch).
 
 Exit code 2 means a file could not be read or parsed, or nothing has the name you gave.
 
+## Install
+
+With Blood 0.0.23 on your PATH:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/phall1/clot/main/install.sh | sh
+```
+
+This clones into `~/.local/share/clot` and builds `~/.local/bin/clot`.
+
+## For agents
+
+Give your coding agent this:
+
+> Use `clot` to find and explain cyclomatic complexity in Blood code. Run `clot` in the project root to rank functions, highest first. Run `clot <function or path>` to see each decision and its source line. `clot --max 50` exits 1 if any function scores above 50. `clot --json` gives every function and every choice as JSON. Unlike `blood map`, it counts `?`, `??`, `let else`, guards and `catch`.
+
 ## Build
 
 With Blood 0.0.23, from this directory:
