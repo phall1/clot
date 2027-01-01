@@ -32,7 +32,7 @@ Exit code 2 means a file could not be read or parsed, or nothing has the name yo
 
 ## Install
 
-With Blood 0.0.23 on your PATH:
+With Blood 0.0.30 on your PATH:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/phall1/clot/main/install.sh | sh
@@ -48,7 +48,7 @@ Give your coding agent this:
 
 ## Build
 
-With Blood 0.0.23, from this directory:
+With Blood 0.0.30, from this directory:
 
 ```sh
 blood build --release clot.main -o clot-bin
@@ -57,8 +57,7 @@ blood test clot
 
 It needs no other package. `compiler/` is the part of Blood that holds the parser, copied from commit
 `3c88b80e` (upstream `dev`, 2026-12-25). Only its `package.blood` is changed, to leave out the rest of
-the compiler. The workspace pins toolchain 0.0.23, the latest release, which is what builds this
-snapshot.
+the compiler. The workspace pins toolchain 0.0.30. This snapshot still builds and tests on that compiler.
 
 ## Adopt
 

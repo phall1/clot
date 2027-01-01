@@ -7,7 +7,7 @@ bin_dir="${CLOT_BIN_DIR:-$HOME/.local/bin}"
 bin="$bin_dir/clot"
 
 if ! command -v blood >/dev/null 2>&1; then
-    echo "clot: Blood 0.0.23 must be on PATH to build clot" >&2
+    echo "clot: Blood 0.0.30 must be on PATH to build clot" >&2
     exit 1
 fi
 if ! command -v git >/dev/null 2>&1; then

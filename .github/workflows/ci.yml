@@ -1,0 +1,18 @@
+name: ci
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.30
+        run: |
+          curl -fsSL -o blood.tgz -L https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          tar -xzf blood.tgz
+          sudo mv blood blood-dev /usr/local/bin/
+      - name: Test
+        run: blood test clot
+      - name: Build
+        run: blood build --release clot.main -o clot-bin
